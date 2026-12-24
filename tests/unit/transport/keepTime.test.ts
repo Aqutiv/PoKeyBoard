@@ -5,6 +5,7 @@ import { createEmptyTake } from '@/domain/noteEvents';
 import type { NoteEvent } from '@/domain/takeTypes';
 import type { PlaybackMode } from '@/features/transport/modes';
 import type { PracticeEvent, PracticeRun } from '@/features/transport/practiceEvents';
+import { nearestBeatMs } from '@/features/transport/practiceLoop';
 import { transportController } from '@/features/transport/transportController';
 import { useSettingsStore } from '@/state/useSettingsStore';
 import { useTakeStore } from '@/state/useTakeStore';
@@ -622,6 +623,62 @@ describe('a change of practice mode with Keep time', () => {
     choose('playalong-right');
     expect(transportController.getState()).toBe('playing');
     expect(told().slice(before)).toEqual([]);
+  });
+});
+
+describe('a count-in to a bar a tempo change opens', () => {
+  /** A beat of the bar counted in to, in seconds: ♩ = 130, after a bar at ♩ = 20. */
+  const BEAT_S = 60 / 130;
+
+  beforeEach(() => {
+    // The bar's line falls at 6000, and the change on it is stored 2 ms past.
+    useTakeStore.getState().setTake(
+      createEmptyTake({
+        notes: [note('r0', 64, 6000, 'treble')],
+        durationMs: 7000,
+        tempo: {
+          bpm: 20,
+          timeSignature: { numerator: 2, denominator: 4 },
+          countInBars: 1,
+          changes: [{ atMs: 6002, bpm: 130 }],
+        },
+      }),
+    );
+    const barLine = nearestBeatMs(useTakeStore.getState().take.tempo, 6100);
+    expect(barLine).toBe(6000);
+    transportController.seek(barLine);
+    h.clicks = [];
+  });
+
+  it.each([1, 0.5])('clicks a Keep-time run in at the bar’s own tempo, at %s×', (speed) => {
+    useSettingsStore.getState().setPlaybackMode('playalong-left');
+    transportController.setSpeed(speed);
+    transportController.play();
+    const grid = clickGrid();
+    expect(grid.audioTimeAt(0)).toBeCloseTo(0.06, 9);
+    expect(grid.audioTimeAt(1)).toBeCloseTo(0.06 + BEAT_S / speed, 9);
+    expect(grid.audioTimeAt(2)).toBe(Number.POSITIVE_INFINITY);
+    runTo(6100);
+    // The bar's first note comes in a beat after the last click.
+    expect(h.scheduled[0]!.when).toBeCloseTo(0.06 + (2 * BEAT_S) / speed, 9);
+  });
+
+  it('clicks a recording in at the bar’s own tempo, its last click on the anchor', async () => {
+    useSettingsStore.getState().setPlaybackMode('simple');
+    await transportController.record();
+    expect(transportController.getState()).toBe('countIn');
+    const grid = clickGrid();
+    expect(grid.audioTimeAt(1) - grid.audioTimeAt(0)).toBeCloseTo(BEAT_S, 9);
+    run(1);
+    expect(transportController.getState()).toBe('recording');
+    // The take sounds behind the recording, its note at the bar's start on the anchor.
+    expect(h.scheduled[0]!.when).toBeCloseTo(grid.audioTimeAt(2), 9);
+  });
+
+  it('clicks the bar’s own tempo while stopped there', () => {
+    transportController.setMetronomeOn(true);
+    const grid = clickGrid();
+    expect(grid.audioTimeAt(1) - grid.audioTimeAt(0)).toBeCloseTo(BEAT_S, 9);
   });
 });
 

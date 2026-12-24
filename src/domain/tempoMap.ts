@@ -1,4 +1,4 @@
-import { barDurationMs, beatDurationMs } from '@/utils/timing';
+import { beatDurationMs } from '@/utils/timing';
 import type { TempoChange, TempoSettings, TimeSignature } from './takeTypes';
 
 /**
@@ -59,6 +59,9 @@ const EPSILON = 1e-6;
  *
  * In beats, not milliseconds, because that is how the error is carried: the
  * same tick lasts three times as long at ♩=40 as at ♩=120.
+ *
+ * Music that starts on any other beat a change was written on, as a loop can,
+ * is allowed the same.
  */
 const BAR_LINE_TOLERANCE_WHOLES = 1 / 256;
 
@@ -97,21 +100,22 @@ function segmentAt(
 }
 
 /**
- * The segment whose tempo a bar opens in: the last to start by its bar line, or
- * a hair past it. Only this answer allows for the hair, never the map itself,
+ * The segment whose tempo music starting on `beat` is in, a bar from its bar
+ * line or a run from where it sets off: the last to start by that beat, or a
+ * hair past it. Only this answer allows for the hair, never the map itself,
  * since the notes are read from its beats and a change moved onto its line
  * would move every beat after it.
  *
- * The first bar allows for none. It is in the map's own tempo, the one a title
+ * The very start allows for none. It is in the map's own tempo, the one a title
  * states, and marks are only drawn from the second bar on.
  */
-function segmentOpeningBar(
+function segmentOpeningAt(
   segments: readonly TempoSegment[],
   timeSignature: TimeSignature,
-  bar: number,
+  beat: number,
 ): TempoSegment {
-  const tolerance = bar > 0 ? barLineToleranceBeats(timeSignature) : 0;
-  return segmentAt(segments, bar * timeSignature.numerator + tolerance, 'startBeat');
+  const tolerance = beat > 0 ? barLineToleranceBeats(timeSignature) : 0;
+  return segmentAt(segments, beat + tolerance, 'startBeat');
 }
 
 function fromSegments(segments: readonly TempoSegment[], timeSignature: TimeSignature): TempoMap {
@@ -150,7 +154,7 @@ function fromSegments(segments: readonly TempoSegment[], timeSignature: TimeSign
           index,
           startMs,
           endMs,
-          bpm: segmentOpeningBar(segments, timeSignature, index).bpm,
+          bpm: segmentOpeningAt(segments, timeSignature, index * numerator).bpm,
         });
         startMs = endMs;
       }
@@ -261,7 +265,7 @@ export function barLineNearMs(map: TempoMap, timeSignature: TimeSignature, ms: n
   const { numerator } = timeSignature;
   const bar = Math.max(0, Math.round(map.beatAtMs(ms) / numerator));
   const beat = bar * numerator;
-  const opening = segmentOpeningBar(map.segments, timeSignature, bar);
+  const opening = segmentOpeningAt(map.segments, timeSignature, beat);
   const onLine = Math.abs(opening.startBeat - beat) < barLineToleranceBeats(timeSignature);
   return Math.round(onLine ? opening.startMs : map.msAtBeat(beat));
 }
@@ -288,14 +292,29 @@ export function barStartsBetween(
   return starts;
 }
 
-/** How long a count-in lasts when it precedes `atMs`, at the tempo in force there. */
+/**
+ * How long a beat lasts in the music that sets off from `atMs`: the steady click
+ * that counts it in, or that it is practised to. A start a hair before a tempo
+ * change is a start on it, where `bpmAt` would give the tempo just left: a loop
+ * starts on a beat worked out from the map, which can fall a millisecond or
+ * three short of the change stored there.
+ */
+export function openingBeatMsAt(map: TempoMap, timeSignature: TimeSignature, atMs: number): number {
+  return segmentOpeningAt(map.segments, timeSignature, map.beatAtMs(atMs)).beatMs;
+}
+
+/**
+ * How long a count-in lasts when it precedes `atMs`: whole bars of the beat it
+ * clicks, `openingBeatMsAt`, so that its clicks end exactly where the music
+ * sets off.
+ */
 export function countInMsAt(
   map: TempoMap,
   timeSignature: TimeSignature,
   countInBars: number,
   atMs: number,
 ): number {
-  return barDurationMs(map.bpmAt(atMs), timeSignature) * countInBars;
+  return openingBeatMsAt(map, timeSignature, atMs) * timeSignature.numerator * countInBars;
 }
 
 /**

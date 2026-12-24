@@ -6,6 +6,7 @@ import {
   createBeatTempoMap,
   createQuarterTempoMap,
   createTakeTempoMap,
+  openingBeatMsAt,
   tempoChangesFrom,
   withTempoAt,
 } from '@/domain/tempoMap';
@@ -264,6 +265,55 @@ describe('countInMsAt', () => {
     expect(countInMsAt(map, FOUR_FOUR, 2, 0)).toBe(4000);
     expect(countInMsAt(map, FOUR_FOUR, 1, 8000)).toBe(4000); // 60 bpm bar
     expect(countInMsAt(map, FOUR_FOUR, 0, 8000)).toBe(0);
+  });
+
+  it('counts in at the bar’s own tempo from a bar line a hair before the mark on it', () => {
+    const marked = createTakeTempoMap(storedTempo(120, FOUR_FOUR, MARK_ON_EVERY_BAR));
+    // Where a loop marked on the bar starts: the bar line, in whole milliseconds.
+    const starts = MARK_ON_EVERY_BAR.map(([beat]) => Math.round(marked.msAtBeat(beat)));
+    // At some of them, the tempo at that very millisecond is still the bar before's.
+    const late = starts.filter((ms, i) => marked.bpmAt(ms) !== MARK_ON_EVERY_BAR[i]![1]);
+    expect(late).not.toHaveLength(0);
+    expect(starts.map((ms) => countInMsAt(marked, FOUR_FOUR, 1, ms))).toEqual(
+      MARK_ON_EVERY_BAR.map(([, bpm]) => expect.closeTo((4 * 60_000) / bpm, 9)),
+    );
+  });
+});
+
+describe('openingBeatMsAt', () => {
+  it('gives the beat of a tempo that changes inside a bar, from a hair before it', () => {
+    // From beat 3 of the first bar, stored 1 ms late: its beat falls at 1000.
+    const map = createTakeTempoMap({
+      bpm: 120,
+      timeSignature: FOUR_FOUR,
+      changes: [{ atMs: 1001, bpm: 60 }],
+    });
+    expect(map.bpmAt(1000)).toBe(120);
+    expect(openingBeatMsAt(map, FOUR_FOUR, 1000)).toBe(1000);
+    expect(openingBeatMsAt(map, FOUR_FOUR, 1001)).toBe(1000);
+  });
+
+  it.each([FOUR_FOUR, SIX_EIGHT, { numerator: 2, denominator: 2 }])(
+    'keeps the tempo in force a 64th before a change, in $numerator/$denominator',
+    (timeSignature) => {
+      const { numerator, denominator } = timeSignature;
+      const map = createTakeTempoMap(storedTempo(120, timeSignature, [[numerator, 90]]));
+      const before = map.msAtBeat(numerator - denominator / 64);
+      expect(openingBeatMsAt(map, timeSignature, before)).toBe(map.segments[0]!.beatMs);
+      expect(openingBeatMsAt(map, timeSignature, map.msAtBeat(numerator))).toBe(
+        map.segments[1]!.beatMs,
+      );
+    },
+  );
+
+  it('starts the take in its own tempo, whatever follows on its heels', () => {
+    const map = createTakeTempoMap({
+      bpm: 120,
+      timeSignature: FOUR_FOUR,
+      changes: [{ atMs: 1, bpm: 60 }],
+    });
+    expect(openingBeatMsAt(map, FOUR_FOUR, 0)).toBe(500);
+    expect(openingBeatMsAt(map, FOUR_FOUR, 1)).toBe(1000);
   });
 });
 

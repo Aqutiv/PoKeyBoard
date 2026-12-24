@@ -95,8 +95,8 @@ export function practiceMode(style: PracticeStyle, hand: TrainingHand): Playback
 
 /**
  * How long, in real time, Keep time counts a run in from `fromMs`: the take's
- * count-in, as a recording counts one in, at the tempo in force there and the
- * practice speed. Never less than a bar, even with the take's count-in turned
+ * count-in, as a recording counts one in, at the tempo the run sets off in and
+ * the practice speed. Never less than a bar, even with the take's count-in turned
  * off: a recording keeps whatever time the player sets, but here the music
  * sets it, and the player has to have heard the beat to come in on it.
  */

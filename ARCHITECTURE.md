@@ -102,7 +102,7 @@ src/
 
 `TransportClock` maps audio seconds ↔ take milliseconds with an anchor pair, a rate (playback speed: take ms per audio ms) and optionally a loop. Looping folds take time back on itself, so the clock also keeps the run's unwrapped timeline ("virtual time", which keeps growing through every pass); the note scheduler, the metronome grid and the training holds all schedule ahead in virtual time, where the loop's next pass is simply further on and the seam needs no special case. Recording anchors beat zero slightly ahead on the audio clock (count-in aligned); input events carry `AudioContext.currentTime` and are converted through the anchor, so UI latency never skews recorded timing. Playback schedules notes 150 ms ahead on a 25 ms tick; the metronome schedules clicks the same way. Nothing audible is driven by `setTimeout` timestamps.
 
-Clicks come from a `ClickGrid`, not from one bpm: while the transport moves, the grid puts beat _n_ where the take's tempo map puts it, so clicks land on the same bar lines the score draws and follow every tempo change; stopped, it is a steady grid at the tempo in force under the playhead; a count-in is a steady grid at the tempo recording will start in, whose last click lands on the record anchor. The exported click track (`scheduleClicksForRange`) walks the same map. The BPM field edits the tempo _at the playhead_: at the start it is the take's tempo, and stopped further in — the record-a-part, change-tempo, record-again flow — it writes a tempo change on the nearest bar line, in place of one already there, and parks the playhead on it.
+Clicks come from a `ClickGrid`, not from one bpm: while the transport moves, the grid puts beat _n_ where the take's tempo map puts it, so clicks land on the same bar lines the score draws and follow every tempo change; stopped, it is a steady grid at the tempo playback would set off in from the playhead; a count-in is a steady grid at the tempo recording will start in, whose last click lands on the record anchor. Both take their beat from `openingBeatMsAt`, which counts a start a hair before a tempo change as on it, as the notation does a bar's: a loop starts on a beat worked out from the map, which can fall a millisecond or three short of the change stored there. The exported click track (`scheduleClicksForRange`) walks the same map. The BPM field edits the tempo _at the playhead_: at the start it is the take's tempo, and stopped further in — the record-a-part, change-tempo, record-again flow — it writes a tempo change on the nearest bar line, in place of one already there, and parks the playhead on it.
 
 ## Transport state machine
 
@@ -241,8 +241,8 @@ playback that carries on without it, after a change of page say, plays the take
 whole, as a run that waits leaves its holds behind.
 
 A fresh Keep-time run is counted in, never less than a bar
-(`keepTimeCountInMs`: the take's count-in at the tempo in force where the run
-starts, stretched by the practice speed). The music will not wait, so the player
+(`keepTimeCountInMs`: the take's count-in at the tempo the run sets off in,
+stretched by the practice speed). The music will not wait, so the player
 has to have heard the beat to come in on it. The count-in is a pre-roll inside
 `playing`, not a state of its own: the clock is anchored past it and runs toward
 the run's start, the playhead is held there (`getPlayheadMs`), `isCountingIn`
