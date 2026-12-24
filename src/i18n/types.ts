@@ -466,6 +466,7 @@ export interface Messages {
       silverwoodTale: string;
       comingOfWinter: string;
       coffeeByTheWindow: string;
+      twelveStrokes: string;
     };
   };
   learn: {

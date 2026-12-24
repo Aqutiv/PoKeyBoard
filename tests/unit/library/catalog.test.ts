@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { isLibraryTakeId, libraryTakeId } from '@/domain/libraryTakes';
 import { parseTakeJsonString } from '@/domain/takeSchema';
+import type { NoteEvent, Take } from '@/domain/takeTypes';
+import { createTakeTempoMap } from '@/domain/tempoMap';
 import {
   filterLibrarySections,
   getLibraryTake,
@@ -14,6 +16,20 @@ import { buildLibraryTake } from '@/features/library/trackBuilder';
 import { detectFifths, detectMode } from '@/features/notation/keyDetection';
 import { layoutScore } from '@/features/notation/notationLayout';
 import { DEFAULT_RANGE_HIGH, DEFAULT_RANGE_LOW, MIDI_MAX, MIDI_MIN } from '@/utils/midi';
+
+/**
+ * The notes struck from the start of one bar up to the start of another, both
+ * counted from 1. A take keeps its tempo marks in whole milliseconds, so a note
+ * written on a bar line can sit one to either side of it.
+ */
+function notesInBars(take: Take, from: number, to: number): NoteEvent[] {
+  const bars = createTakeTempoMap(take.tempo).measureSpans(take.durationMs, to);
+  const [start, end] = [from, to].map((bar) => (bars[bar - 1]?.startMs ?? 0) - 2) as [
+    number,
+    number,
+  ];
+  return take.notes.filter((note) => note.startMs >= start && note.startMs < end);
+}
 
 describe('library catalog', () => {
   it('ships the library tracks in display order', () => {
@@ -33,6 +49,7 @@ describe('library catalog', () => {
       'silverwood-tale',
       'coming-of-winter',
       'coffee-by-the-window',
+      'twelve-strokes',
     ]);
   });
 
@@ -48,6 +65,7 @@ describe('library catalog', () => {
       'silverwood-tale',
       'coming-of-winter',
       'coffee-by-the-window',
+      'twelve-strokes',
     ]);
     // Classics leads with the authored transcriptions, then the vendored pack.
     expect(
@@ -350,6 +368,123 @@ describe('library catalog', () => {
     expect(finalBar.map((note) => note.midi).sort((a, b) => a - b)).toEqual([
       41, 48, 53, 57, 64, 67, 69, 72, 76, 79,
     ]);
+  });
+
+  it('strikes Twelve Strokes on one note, over a bass that is home at midnight', () => {
+    const take = getLibraryTake(libraryTakeId('twelve-strokes'))!;
+    const { notes } = take;
+    expect(take.tempo.timeSignature).toEqual({ numerator: 3, denominator: 4 });
+    const bars = createTakeTempoMap(take.tempo).measureSpans(take.durationMs, 1);
+    // Every tempo mark is read in the bar it is written on: the tune's last two
+    // bars, the clock, midnight, the breath before F, the gathering on tiptoe,
+    // the last turn for home, and the clock again.
+    expect(
+      bars.flatMap(({ bpm }, i) => (i === 0 || bars[i - 1]?.bpm !== bpm ? [[i + 1, bpm]] : [])),
+    ).toEqual([
+      [1, 112],
+      [16, 104],
+      [17, 88],
+      [18, 112],
+      [32, 168],
+      [47, 144],
+      [48, 160],
+      [56, 168],
+      [64, 132],
+      [65, 147],
+      [66, 160],
+      [67, 168],
+      [87, 138],
+      [88, 168],
+      [92, 112],
+    ]);
+
+    expect(detectFifths(notes)).toBe(3); // A major, for all its semitones
+    expect(detectMode(notes, 3)).toBe('major');
+    expect(notes.every((note) => note.staff !== undefined)).toBe(true);
+
+    // Nothing is released onto a fresh press of the pedal, to ring on through it.
+    const pedalDowns = new Set(
+      take.pedalEvents.filter((event) => event.down).map((event) => event.atMs),
+    );
+    expect(notes.filter((note) => pedalDowns.has(note.startMs + note.durationMs))).toEqual([]);
+
+    // Neither hand is asked for more than an octave at once.
+    const struck = new Map<string, number[]>();
+    for (const note of notes) {
+      const key = `${note.staff}@${note.startMs}`;
+      struck.set(key, [...(struck.get(key) ?? []), note.midi]);
+    }
+    const spans = [...struck.values()].map((midis) => Math.max(...midis) - Math.min(...midis));
+    expect(Math.max(...spans)).toBe(12);
+
+    // Bars 20 to 31: the same two keys, struck as hard every time...
+    const onDownbeat = (bar: number) =>
+      notesInBars(take, bar, bar + 1).filter((note, _, [first]) => note.startMs === first?.startMs);
+    const strokes = Array.from({ length: 12 }, (_, i) => onDownbeat(20 + i));
+    for (const stroke of strokes) {
+      const bell = stroke.filter((note) => note.staff === 'treble');
+      expect(bell.map((note) => [note.midi, note.velocity])).toEqual([
+        [69, 0.6],
+        [81, 0.6],
+      ]);
+    }
+    // ...over a bass that is a semitone lower every time, from A down to the
+    // lowest A there is, which is midnight.
+    const lowest = [...strokes, onDownbeat(32)].map((stroke) =>
+      Math.min(...stroke.map((note) => note.midi)),
+    );
+    expect(lowest[0]).toBe(45); // A2
+    expect(lowest.at(-1)).toBe(MIDI_MIN); // A0
+    expect(lowest.slice(1).map((midi, i) => ((lowest[i] as number) - midi) % 12)).toEqual(
+      Array(12).fill(1),
+    );
+
+    // One o'clock is the first stroke again, and the last thing heard.
+    const one = notesInBars(take, 101, 104);
+    expect(one.map((note) => note.midi)).toEqual([45, 69, 81]);
+    expect(notes.slice(-3)).toEqual(one);
+    expect(strokes[0]?.map((note) => note.midi)).toEqual([45, 69, 81]);
+  });
+
+  it('keeps the clock in Twelve Strokes steady, whatever the tempo around it', () => {
+    const { notes } = getLibraryTake(libraryTakeId('twelve-strokes'))!;
+    // Its two notes are E and B, and nothing else in the piece is so short.
+    const ticks = notes.filter((note) => note.staff === 'treble' && note.durationMs < 120);
+    expect(ticks).toHaveLength(67);
+    expect(new Set(ticks.map((note) => note.midi))).toEqual(new Set([76, 71]));
+    // Tick and tock take turns, and the one gap in earshot is 112 to the
+    // minute, even in the two bars where the clock is heard inside the waltz.
+    const gaps = ticks.slice(1).map((note, i) => note.startMs - (ticks[i]?.startMs ?? 0));
+    const heard = gaps.filter((gap) => gap < 1000);
+    expect(heard).toHaveLength(64); // all but where the tune and the dancing cover it
+    expect(heard.every((gap) => gap === 535 || gap === 536)).toBe(true);
+  });
+
+  it('rings the bells of Twelve Strokes through a whole hunt, scale down to scale up', () => {
+    const take = getLibraryTake(libraryTakeId('twelve-strokes'))!;
+    // Bars 75 to 86: the top of the right hand, with its octave under it from 79.
+    const onsets = new Map<number, number>();
+    for (const note of notesInBars(take, 75, 87)) {
+      if (note.staff !== 'treble') continue;
+      onsets.set(note.startMs, Math.max(onsets.get(note.startMs) ?? 0, note.midi));
+    }
+    const rung = [...onsets].sort(([a], [b]) => a - b).map(([, midi]) => midi);
+    expect(rung).toHaveLength(72);
+    const rows = Array.from({ length: 9 }, (_, row) => rung.slice(row * 8, row * 8 + 8));
+
+    const rounds = [93, 92, 90, 88, 86, 85, 83, 81]; // A6 down the scale to A5
+    expect(rows[0]).toEqual(rounds);
+    expect(rows.at(-1)).toEqual([...rounds].reverse());
+    // Change ringing's own rules: every bell once in a row, none moving more
+    // than a place at a time, and no row rung twice.
+    for (const [i, row] of rows.entries()) {
+      expect([...row].sort((a, b) => b - a)).toEqual(rounds);
+      const before = rows[i - 1];
+      if (before) {
+        expect(row.every((bell, place) => Math.abs(before.indexOf(bell) - place) <= 1)).toBe(true);
+      }
+    }
+    expect(new Set(rows.map((row) => row.join())).size).toBe(9);
   });
 
   it('writes the Blues Bass in C in straight eighths and still plays them swung', () => {

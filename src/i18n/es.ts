@@ -308,6 +308,8 @@ export const es: Messages = {
         'Una balada original en F menor, al modo de Chopin: un presagio de cinco notas en octavas desnudas, un tema cantabile que asciende tres veces, un último himno cálido… y estalla la ventisca, hasta que la nieve se posa sobre una quinta vacía.',
       coffeeByTheWindow:
         'Una pieza cálida y pausada de piano jazz matutino en F mayor: swing suave, acordes luminosos con novena, un puente soleado, un coro ligero con bajo caminante y un tierno suspiro final.',
+      twelveStrokes:
+        'Un vals original de Nochevieja en A mayor: las doce campanadas suenan en una misma nota mientras el bajo desciende un semitono con cada una, llega a casa a medianoche y estalla el baile… hasta que, mucho después, el reloj da la una.',
     },
   },
   learn: {
