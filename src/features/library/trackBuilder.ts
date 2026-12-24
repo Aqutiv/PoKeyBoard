@@ -34,6 +34,12 @@ export type TrackEvent = [
   staff?: NoteStaff,
 ];
 
+/**
+ * One authored press of the sustain pedal, in the same units as the events:
+ * down on `beat`, and up just before `durationBeats` have passed.
+ */
+export type PedalPress = readonly [beat: number, durationBeats: number];
+
 export interface LibraryTrackDef {
   trackId: string;
   title: string;
@@ -47,8 +53,12 @@ export interface LibraryTrackDef {
   quantization?: QuantizationSetting;
   /** Explicit signature for an authored teaching arrangement. */
   keySignature?: number;
-  /** 'bar' lays a sustain-pedal cycle under every bar (lifting just before the next). */
-  pedal?: 'bar' | 'none';
+  /**
+   * 'bar' lays a sustain-pedal cycle under every bar (lifting just before the next).
+   * A list is the track's own pedalling, for one that needs dry passages or
+   * a pedal that changes inside the bar.
+   */
+  pedal?: 'bar' | 'none' | readonly PedalPress[];
   /**
    * Tempo marks after the opening one, as `[beat, bpm]` — the beat is in the
    * same units as the events. Event beats stay musical; only the milliseconds
@@ -62,23 +72,31 @@ export interface LibraryTrackDef {
 export const LIBRARY_TIMESTAMP = '2026-07-18T00:00:00.000Z';
 
 const DEFAULT_VELOCITY = 0.7;
-/** Pedal lifts this long before the next bar line so harmonies stay clean. */
+/** Pedal lifts this long before its press is over so the next harmony starts clean. */
 const PEDAL_LIFT_MS = 40;
 
-function barPedalEvents(def: LibraryTrackDef, map: TempoMap, durationMs: number): PedalEvent[] {
+/** One press to a bar, for as long as the take lasts. */
+function barPresses(def: LibraryTrackDef, map: TempoMap, durationMs: number): PedalPress[] {
   const { numerator } = def.timeSignature;
   const bars = Math.ceil(map.beatAtMs(durationMs) / numerator);
-  const events: PedalEvent[] = [];
-  for (let bar = 0; bar < bars; bar += 1) {
-    const downMs = Math.round(map.msAtBeat(bar * numerator));
+  return Array.from({ length: bars }, (_, bar) => [bar * numerator, numerator] as const);
+}
+
+function pedalEventsFor(def: LibraryTrackDef, map: TempoMap, durationMs: number): PedalEvent[] {
+  if (def.pedal === undefined || def.pedal === 'none') return [];
+  const presses = def.pedal === 'bar' ? barPresses(def, map, durationMs) : def.pedal;
+  return presses.flatMap(([beat, durationBeats]) => {
+    const downMs = Math.round(map.msAtBeat(beat));
     const upMs = Math.min(
       durationMs,
-      Math.round(map.msAtBeat((bar + 1) * numerator)) - PEDAL_LIFT_MS,
+      Math.round(map.msAtBeat(beat + durationBeats)) - PEDAL_LIFT_MS,
     );
-    if (upMs <= downMs) continue;
-    events.push({ atMs: downMs, down: true }, { atMs: upMs, down: false });
-  }
-  return events;
+    if (upMs <= downMs) return [];
+    return [
+      { atMs: downMs, down: true },
+      { atMs: upMs, down: false },
+    ];
+  });
 }
 
 /**
@@ -135,7 +153,7 @@ export function buildLibraryTake(def: LibraryTrackDef): Take {
       ...(changes.length > 0 ? { changes } : {}),
     },
     notes: sorted,
-    pedalEvents: def.pedal === 'bar' ? barPedalEvents(def, map, durationMs) : [],
+    pedalEvents: pedalEventsFor(def, map, durationMs),
     display: { quantization: def.quantization ?? '1/16', zoom: 1, playheadMs: 0 },
   });
 }
