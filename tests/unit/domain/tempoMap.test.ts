@@ -14,6 +14,25 @@ import type { TimeSignature } from '@/domain/takeTypes';
 const FOUR_FOUR: TimeSignature = { numerator: 4, denominator: 4 };
 const SIX_EIGHT: TimeSignature = { numerator: 6, denominator: 8 };
 
+/** The tempo a take stores for marks written at these beats: whole milliseconds. */
+function storedTempo(
+  bpm: number,
+  timeSignature: TimeSignature,
+  marks: readonly (readonly [beat: number, bpm: number])[],
+) {
+  const changes = tempoChangesFrom(createBeatTempoMap(bpm, timeSignature, marks));
+  return { bpm, timeSignature, countInBars: 1 as const, changes };
+}
+
+/**
+ * A new tempo on every bar line but the first. By the third, rounding has moved
+ * the bar line 1.4 ms from the mark written on it.
+ */
+const MARK_ON_EVERY_BAR = Array.from(
+  { length: 400 },
+  (_, i) => [(i + 1) * 4, [70, 137, 58, 101, 83, 149, 64][i % 7] as number] as const,
+);
+
 describe('createBeatTempoMap', () => {
   it('maps beats to ms at a single tempo', () => {
     const map = createBeatTempoMap(120, FOUR_FOUR);
@@ -128,6 +147,44 @@ describe('measureSpans', () => {
     expect(spans[28]).toMatchObject({ startMs: 69_231, endMs: 71_731, bpm: 96 });
   });
 
+  it('reads every mark in the bar it opens, however many were rounded before it', () => {
+    const map = createTakeTempoMap(storedTempo(120, FOUR_FOUR, MARK_ON_EVERY_BAR));
+    const spans = map.measureSpans(0, MARK_ON_EVERY_BAR.length + 1);
+    expect(spans.map((span) => span.bpm)).toEqual([
+      120,
+      ...MARK_ON_EVERY_BAR.map(([, bpm]) => bpm),
+    ]);
+  });
+
+  it('counts a mark a tick past its bar line, where a score’s own bar ran long', () => {
+    // A 480th of a quarter at ♩ = 42: 3 ms, six times what rounding could do.
+    const spans = createTakeTempoMap(storedTempo(42, FOUR_FOUR, [[4 + 1 / 480, 60]])).measureSpans(
+      0,
+      3,
+    );
+    expect(spans.map((span) => span.bpm)).toEqual([42, 60, 60]);
+  });
+
+  it.each([FOUR_FOUR, SIX_EIGHT, { numerator: 2, denominator: 2 }])(
+    'leaves a mark a 64th into a bar to the bar after it, in $numerator/$denominator',
+    (timeSignature) => {
+      const { numerator, denominator } = timeSignature;
+      const spans = createTakeTempoMap(
+        storedTempo(120, timeSignature, [[numerator + denominator / 64, 90]]),
+      ).measureSpans(0, 3);
+      expect(spans.map((span) => span.bpm)).toEqual([120, 120, 90]);
+    },
+  );
+
+  it('keeps the first bar in the take’s own tempo, whatever follows on its heels', () => {
+    const spans = createTakeTempoMap({
+      bpm: 120,
+      timeSignature: FOUR_FOUR,
+      changes: [{ atMs: 1, bpm: 90 }],
+    }).measureSpans(0, 2);
+    expect(spans.map((span) => span.bpm)).toEqual([120, 90]);
+  });
+
   it('adds the trailing measure a piece ending on a bar line needs', () => {
     const spans = createBeatTempoMap(120, FOUR_FOUR).measureSpans(4000, 1);
     expect(spans).toHaveLength(3);
@@ -150,6 +207,22 @@ describe('barLineNearMs', () => {
     const faster = createBeatTempoMap(120, FOUR_FOUR, [[4, 240]]);
     expect(barLineNearMs(faster, FOUR_FOUR, 2400)).toBe(2000);
     expect(barLineNearMs(faster, FOUR_FOUR, 2600)).toBe(3000);
+  });
+
+  it('finds the change already on a bar line, so its tempo is read and replaced', () => {
+    const tempo = storedTempo(120, FOUR_FOUR, MARK_ON_EVERY_BAR);
+    const marked = createTakeTempoMap(tempo);
+    for (const [index, change] of tempo.changes.entries()) {
+      // From wherever in the bar's first beats the playhead stands.
+      expect(barLineNearMs(marked, FOUR_FOUR, change.atMs + 300), `bar ${index + 2}`).toBe(
+        change.atMs,
+      );
+    }
+    const fourth = tempo.changes[3]!.atMs;
+    const edited = withTempoAt(tempo, barLineNearMs(marked, FOUR_FOUR, fourth + 300), 77);
+    expect(edited.changes).toEqual(
+      tempo.changes.map((change) => (change.atMs === fourth ? { ...change, bpm: 77 } : change)),
+    );
   });
 });
 

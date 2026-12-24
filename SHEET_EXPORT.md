@@ -22,7 +22,9 @@ getTakeForExport(id)
   notes, octave lines, pedal brackets and dynamics.
   Spacing and note values follow the tempo in force in
   each measure, so a take whose tempo changes still engraves correctly and
-  gets a "♩ = n" mark where the new tempo takes over.
+  gets a "♩ = n" mark where the new tempo takes over. A change within a 256th
+  note of a bar line opens that bar (`measureSpans` in `tempoMap.ts`): stored
+  milliseconds and a score's own bars can each put it a hair past the line.
   All positions are in PDF points; `SHEET_GAP_PT` (staff space) scales the
   engraving.
 - `sheetRenderer.ts` draws a page onto a `DrawSurface` (`drawSurface.ts`, the
