@@ -46,12 +46,26 @@ export interface TempoMap {
 const EPSILON = 1e-6;
 
 /**
- * Measure boundaries are reported as whole milliseconds while a change may sit
- * on a fraction, so a bar line and the change that lands on it can round to
- * either side of each other. Half a millisecond is below anything audible and
- * settles it.
+ * How near a bar line a tempo change counts as on it, as a fraction of a whole
+ * note: a 256th.
+ *
+ * A change that was written on a bar line can miss it by a little. A take
+ * stores its changes in whole milliseconds, so the beats worked back from them
+ * are a little off, and more so with every change of tempo; and a score's own
+ * bars can add up a tick too long, which puts every later mark a tick past its
+ * line. It takes hundreds of changes for that to reach a 256th, and no score
+ * marks a tempo so close to a bar line without meaning the line: it is a
+ * quarter of the finest step the notation has.
+ *
+ * In beats, not milliseconds, because that is how the error is carried: the
+ * same tick lasts three times as long at ♩=40 as at ♩=120.
  */
-const BOUNDARY_TOLERANCE_MS = 0.5;
+const BAR_LINE_TOLERANCE_WHOLES = 1 / 256;
+
+/** `BAR_LINE_TOLERANCE_WHOLES` in the time signature's beats. */
+function barLineToleranceBeats(timeSignature: TimeSignature): number {
+  return BAR_LINE_TOLERANCE_WHOLES * timeSignature.denominator;
+}
 
 const QUARTER_TIME: TimeSignature = { numerator: 4, denominator: 4 };
 
@@ -80,6 +94,24 @@ function segmentAt(
     else high = mid - 1;
   }
   return segments[low] as TempoSegment;
+}
+
+/**
+ * The segment whose tempo a bar opens in: the last to start by its bar line, or
+ * a hair past it. Only this answer allows for the hair, never the map itself,
+ * since the notes are read from its beats and a change moved onto its line
+ * would move every beat after it.
+ *
+ * The first bar allows for none. It is in the map's own tempo, the one a title
+ * states, and marks are only drawn from the second bar on.
+ */
+function segmentOpeningBar(
+  segments: readonly TempoSegment[],
+  timeSignature: TimeSignature,
+  bar: number,
+): TempoSegment {
+  const tolerance = bar > 0 ? barLineToleranceBeats(timeSignature) : 0;
+  return segmentAt(segments, bar * timeSignature.numerator + tolerance, 'startBeat');
 }
 
 function fromSegments(segments: readonly TempoSegment[], timeSignature: TimeSignature): TempoMap {
@@ -118,10 +150,7 @@ function fromSegments(segments: readonly TempoSegment[], timeSignature: TimeSign
           index,
           startMs,
           endMs,
-          // Looked up in the millisecond domain, and half a millisecond in, so
-          // that a change landing on this bar line counts as inside the bar
-          // however the two sides rounded.
-          bpm: bpmAt(startMs + BOUNDARY_TOLERANCE_MS),
+          bpm: segmentOpeningBar(segments, timeSignature, index).bpm,
         });
         startMs = endMs;
       }
@@ -224,12 +253,17 @@ export function createTakeTempoMap(tempo: TempoMapInput): TempoMap {
 /**
  * The bar line closest to `ms`. A tempo change belongs on one: the new tempo
  * then starts a bar, as it does in printed music, and the next recorded part
- * begins on a downbeat.
+ * begins on a downbeat. Where a change is already on the line, this is the
+ * change's own position, which can be a millisecond or two from the line's: the
+ * tempo read there is then the bar's, and a new one takes the change's place.
  */
 export function barLineNearMs(map: TempoMap, timeSignature: TimeSignature, ms: number): number {
   const { numerator } = timeSignature;
   const bar = Math.max(0, Math.round(map.beatAtMs(ms) / numerator));
-  return Math.round(map.msAtBeat(bar * numerator));
+  const beat = bar * numerator;
+  const opening = segmentOpeningBar(map.segments, timeSignature, bar);
+  const onLine = Math.abs(opening.startBeat - beat) < barLineToleranceBeats(timeSignature);
+  return Math.round(onLine ? opening.startMs : map.msAtBeat(beat));
 }
 
 /**
