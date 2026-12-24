@@ -312,6 +312,8 @@ export const fr: Messages = {
         'Une ballade originale en F mineur, dans l’esprit de Chopin : un présage de cinq notes en octaves nues, un thème chantant qui s’élève par trois fois, un dernier hymne chaleureux — puis le blizzard éclate, et la neige se pose sur une quinte à vide.',
       coffeeByTheWindow:
         'Une pièce chaleureuse et paisible de piano jazz matinal en F majeur : swing doux, accords lumineux de neuvième, pont ensoleillé, refrain léger à la basse marchante et tendre soupir final.',
+      twelveStrokes:
+        'Une valse originale pour le réveillon du Nouvel An, en A majeur : les douze coups de minuit sonnent sur une seule note, tandis que la basse descend d’un demi-ton à chaque coup, retrouve sa note de départ et ouvre le bal — puis, bien plus tard, l’horloge sonne une heure.',
     },
   },
   learn: {

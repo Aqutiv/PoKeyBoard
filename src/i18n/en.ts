@@ -308,6 +308,8 @@ export const en: Messages = {
         'An original ballade in F minor, in the spirit of Chopin: a five-note omen in bare octaves, a singing theme that climbs three times, one last warm hymn — then the blizzard breaks, and the snow settles on an open fifth.',
       coffeeByTheWindow:
         'A warm, unhurried morning jazz piano piece in F major — gentle swing, glowing ninth voicings, a sunlit bridge, a breezy walking-bass chorus, and a tender closing sigh.',
+      twelveStrokes:
+        'An original waltz for New Year’s Eve in A major: the clock strikes twelve on one note while the bass steps down a semitone beneath each stroke, comes home at midnight, and the dancing breaks out — until, long after, the clock strikes one.',
     },
   },
   learn: {

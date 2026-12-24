@@ -315,6 +315,8 @@ export const mg: Messages = {
         'Balada noforonina amin’ny F minora, araka ny fomban’i Chopin: famantarana dimy naoty, feonkira mihira miakatra intelo, hira mafana farany — dia mipoaka ny tafio-drivotra, ary milatsaka mangina ny oram-panala.',
       coffeeByTheWindow:
         'Hira piano jazz maraina mafana sy milamina amin’ny F mazora — swing malefaka, firindrana feno hazavana, tetezana masoandro, fizarana mavitrika misy bass mandeha, ary fisentoana malefaka eo am-pamaranana.',
+      twelveStrokes:
+        'Valsa noforonina ho an’ny alin’ny Taom-baovao, amin’ny A mazora: maneno in-12 amin’ny naoty iray ihany ny famantaranandro, midina antsasa-kentona isaky ny feony ny bass, ary manomboka ny dihy rehefa misasakalina — dia maneno indray mandeha ny famantaranandro, rehefa ela ny ela.',
     },
   },
   learn: {

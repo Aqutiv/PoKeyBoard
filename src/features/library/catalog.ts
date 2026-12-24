@@ -20,6 +20,7 @@ import { GYMNOPEDIE_1 } from './tracks/gymnopedie1';
 import { MOONLIGHT_SONATA } from './tracks/moonlightSonata';
 import { ODE_TO_JOY_FIRST_STEPS } from './tracks/odeToJoyFirstSteps';
 import { SILVERWOOD_TALE } from './tracks/silverwoodTale';
+import { TWELVE_STROKES } from './tracks/twelveStrokes';
 import { WHERE_STARLIGHT_LINGERS } from './tracks/whereStarlightLingers';
 
 /**
@@ -43,6 +44,7 @@ export const LIBRARY_TRACKS: readonly LibraryTrackDef[] = [
   SILVERWOOD_TALE,
   COMING_OF_WINTER,
   COFFEE_BY_THE_WINDOW,
+  TWELVE_STROKES,
 ];
 
 export interface LibraryTrackSummary {
