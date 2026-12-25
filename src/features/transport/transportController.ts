@@ -23,7 +23,7 @@ import {
   type PlaybackLoop,
   type TempoSettings,
 } from '@/domain/takeTypes';
-import { countInMsAt, createTakeTempoMap } from '@/domain/tempoMap';
+import { countInMsAt, createTakeTempoMap, openingBeatMsAt } from '@/domain/tempoMap';
 import {
   askedNotes,
   CHORD_WINDOW_MS,
@@ -35,7 +35,7 @@ import {
 import { useSettingsStore } from '@/state/useSettingsStore';
 import { useTakeStore } from '@/state/useTakeStore';
 import { newId } from '@/utils/ids';
-import { beatDurationMs, clamp } from '@/utils/timing';
+import { clamp } from '@/utils/timing';
 import {
   keepTimeCountInMs,
   practiceHandFor,
@@ -499,18 +499,19 @@ export class TransportController {
   }
 
   /**
-   * A steady click for practising while stopped, at the tempo in force where
-   * the playhead sits — parked in a slower closing bar, that is what you hear.
+   * A steady click for practising while stopped, at the tempo playback would
+   * set off in from the playhead — parked in a slower closing bar, that is what
+   * you hear.
    */
   private practiceGrid(): ClickGrid {
     const tempo = useTakeStore.getState().take.tempo;
     const map = createTakeTempoMap(tempo);
-    const bpm = map.bpmAt(this.getPlayheadMs());
+    const beatMs = openingBeatMsAt(map, tempo.timeSignature, this.getPlayheadMs());
     const startAudioTime = audioEngine.currentTime + PRACTICE_CLICK_LEAD_S;
     // At the speed playback will run, so the click is the one to practise to.
     return constantClickGrid(
       startAudioTime,
-      beatDurationMs(bpm, tempo.timeSignature) / this.getSpeed(),
+      beatMs / this.getSpeed(),
       tempo.timeSignature.numerator,
     );
   }
@@ -606,7 +607,7 @@ export class TransportController {
         countMs > 0
           ? constantClickGrid(
               beat0,
-              beatDurationMs(map.bpmAt(startPlayheadMs), tempo.timeSignature),
+              openingBeatMsAt(map, tempo.timeSignature, startPlayheadMs),
               tempo.timeSignature.numerator,
             )
           : this.takeGrid(),
@@ -794,8 +795,8 @@ export class TransportController {
 
   /**
    * Count a fresh Keep-time run in, from `startAudioTime` until it sets off at
-   * `anchorAudioTime`: steady clicks at the tempo in force where it starts and
-   * the speed it will play. Playback is under way meanwhile, the clock running
+   * `anchorAudioTime`: steady clicks at the tempo it sets off in and the speed
+   * it will play. Playback is under way meanwhile, the clock running
    * toward the run's start, while the playhead waits there (`getPlayheadMs`)
    * for the first tick past it to hand over (`endPreRoll`).
    */
@@ -811,7 +812,7 @@ export class TransportController {
       anchorAudioTime,
       clicks: constantClickGrid(
         startAudioTime,
-        beatDurationMs(map.bpmAt(fromMs), tempo.timeSignature) / rate,
+        openingBeatMsAt(map, tempo.timeSignature, fromMs) / rate,
         tempo.timeSignature.numerator,
       ),
     };
