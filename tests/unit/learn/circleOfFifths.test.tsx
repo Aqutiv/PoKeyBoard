@@ -1,7 +1,13 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CircleOfFifths } from '@/features/learn/CircleOfFifths';
-import { CIRCLE_SLOTS, circleCount, circleKeyName, slotHolds } from '@/features/learn/circleSlots';
+import {
+  CIRCLE_SLOTS,
+  circleCount,
+  circleKeyName,
+  circleMinorNames,
+  slotHolds,
+} from '@/features/learn/circleSlots';
 import { majorTonicPitchClass } from '@/features/notation/keySignature';
 
 describe('the circle’s slots', () => {
@@ -45,6 +51,23 @@ describe('the circle’s slots', () => {
     ]);
   });
 
+  it('name the minor key that shares each signature', () => {
+    expect(CIRCLE_SLOTS.map((slot) => circleMinorNames(slot).join(' '))).toEqual([
+      'Am',
+      'Em',
+      'Bm',
+      'F♯m',
+      'C♯m',
+      'G♯m',
+      'D♯m E♭m',
+      'B♭m',
+      'Fm',
+      'Cm',
+      'Gm',
+      'Dm',
+    ]);
+  });
+
   it('meet at the bottom, where six sharps and six flats are one key', () => {
     expect(slotHolds(6, 6)).toBe(true);
     expect(slotHolds(6, -6)).toBe(true);
@@ -67,6 +90,17 @@ describe('CircleOfFifths', () => {
       (name) => name.textContent,
     );
     expect(names).toEqual(CIRCLE_SLOTS.map(circleKeyName));
+  });
+
+  it('prints the counts, or the relative minors in their place when asked', () => {
+    const inside = (container: HTMLElement, name: string) =>
+      [...container.querySelectorAll(`.learn-circle__${name}`)].map((text) => text.textContent);
+    const plain = render(<CircleOfFifths ariaLabel="c" />).container;
+    expect(inside(plain, 'count')).toEqual(CIRCLE_SLOTS.map(circleCount));
+    expect(inside(plain, 'minor')).toEqual([]);
+    const minors = render(<CircleOfFifths ariaLabel="c" relativeMinors />).container;
+    expect(inside(minors, 'minor')).toEqual(CIRCLE_SLOTS.flatMap(circleMinorNames));
+    expect(inside(minors, 'count')).toEqual([]);
   });
 
   it('fills the first tint and rings the second', () => {

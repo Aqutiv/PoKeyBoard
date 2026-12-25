@@ -510,7 +510,7 @@ export interface Messages {
     /** A chapter's closing hand-off: open its piece on Play, in Training. */
     practiseOnPlay: (p: { title: string }) => string;
     practiseOnPlayHint: string;
-    /** The same, for a hand-off that also slows the piece and loops the bars practised. */
+    /** The same, for a hand-off that also slows the piece and loops one passage of it. */
     practiseOnPlayToolsHint: (p: { speed: number }) => string;
     backToChapters: string;
     /** Recognition steps: a key lights up and the user names it. */
@@ -524,6 +524,11 @@ export interface Messages {
     playDegree: (p: { degree: number }) => string;
     /** The same, in a key the round names: `key` is already words, from `majorKey`. */
     playDegreeInKey: (p: { key: string; degree: number }) => string;
+    /**
+     * A drill round that names a major key and asks for its relative minor's
+     * home note. `key` is already words, from `majorKey`.
+     */
+    playRelativeMinor: (p: { key: string }) => string;
     /** Reading rounds, where the question is a staff rather than a name. */
     readNotePrompt: string;
     playWhatYouSee: string;
@@ -535,10 +540,17 @@ export interface Messages {
     chordName: (p: { note: string; quality: string }) => string;
     /** A drill round that names a chord. */
     playChord: (p: { chord: string }) => string;
-    /** Ear rounds: the button that plays the chord in question. */
+    /** Ear rounds: the button that plays the chord or scale in question. */
     hearIt: string;
     chordQualityPrompt: string;
     chordQualityWrong: (p: { answer: string }) => string;
+    /** Ear rounds on the three forms of the minor scale. */
+    minorFormPrompt: string;
+    /** A form as a word inside a sentence, agreeing with the word for a scale. */
+    minorForm: { natural: string; harmonic: string; melodic: string };
+    /** The same, standing alone on an answer button. */
+    minorFormAnswer: { natural: string; harmonic: string; melodic: string };
+    minorFormWrong: (p: { answer: string }) => string;
     /** Key-signature rounds: a signature is drawn and the user names its major key. */
     keySignaturePrompt: string;
     /**

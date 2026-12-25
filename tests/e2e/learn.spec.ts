@@ -99,7 +99,7 @@ test.describe('learn outline', () => {
 
     for (const level of ['Intermediate', 'Advanced']) {
       await levels(page).getByRole('button', { name: level }).click();
-      await expect(chapterButtons(page), level).toHaveCount(level === 'Intermediate' ? 3 : 0);
+      await expect(chapterButtons(page), level).toHaveCount(level === 'Intermediate' ? 4 : 0);
       await page.getByText('Upcoming lessons', { exact: true }).click();
       await expect(chapterButtons(page), level).toHaveCount(10);
       await page.getByText('Upcoming lessons', { exact: true }).click();
@@ -157,15 +157,18 @@ test.describe('learn outline', () => {
     await expect(page.getByText('10 lessons available')).toBeVisible();
     // The next level is still to be written: its chapters show, locked.
     await levels(page).getByRole('button', { name: 'Intermediate' }).click();
-    await expect(page.getByText('3 lessons available')).toBeVisible();
+    await expect(page.getByText('4 lessons available')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Open How to Practise' })).toBeEnabled();
     await expect(
       page.getByRole('button', { name: 'Open Key Signatures & the Circle of Fifths' }),
     ).toBeEnabled();
     await expect(page.getByRole('button', { name: 'Open Scales Beyond C' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Open Minor Keys' })).toBeEnabled();
     await page.getByText('Upcoming lessons', { exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Minor Keys — coming soon' })).toBeDisabled();
-    await expect(page.getByText('Coming soon')).toHaveCount(7);
+    await expect(
+      page.getByRole('button', { name: 'Intervals — By Eye and By Ear — coming soon' }),
+    ).toBeDisabled();
+    await expect(page.getByText('Coming soon')).toHaveCount(6);
   });
 });
 
@@ -1476,7 +1479,7 @@ test.describe('intermediate chapter one', () => {
     await openAt(page, 12);
     await expect(page.getByRole('heading', { name: 'That is chapter one' })).toBeVisible();
     await expect(
-      page.getByText('It opens in Training at 60% speed, looping the bars you practised here.'),
+      page.getByText('It opens in Training at 60% speed, looping one passage.'),
     ).toBeVisible();
     await page.getByRole('button', { name: 'Practise A Beautiful Day on Play' }).click();
     await expect(page.getByText('A Beautiful Day').first()).toBeVisible({ timeout: 30_000 });
@@ -1770,6 +1773,156 @@ test.describe('intermediate chapter three', () => {
     await expect(page.locator('.play-header__title')).toHaveText('Canon in D (first steps)', {
       timeout: 30_000,
     });
+    await expect.poll(() => persistedSetting(page, 'playbackMode')).toBe('training-right');
+  });
+});
+
+test.describe('intermediate chapter four', () => {
+  const openAt = (page: Page, step: number) =>
+    openChapterAt(page, 'Minor Keys', 'minorKeys', step, 'Intermediate');
+
+  /** D E F G A on the letter rows from middle C: every form starts with these. */
+  const LOWER = ['KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH'];
+  const B_FLAT = 'KeyU';
+  const B = 'KeyJ';
+  const C = 'KeyK';
+  const C_SHARP = 'KeyO';
+  const TOP_D = 'KeyL';
+  const MELODIC = [
+    ...LOWER,
+    B,
+    C_SHARP,
+    TOP_D,
+    // Down again as the natural minor.
+    C,
+    B_FLAT,
+    ...[...LOWER].reverse(),
+  ];
+
+  test('draws the relative minors inside the circle', async ({ page }) => {
+    await openAt(page, 1);
+    await expect(page.getByRole('heading', { name: 'Two keys, one signature' })).toBeVisible();
+    // One for each key, and two at the bottom, where two signatures meet.
+    await expect(page.locator('.learn-circle__minor')).toHaveCount(13);
+    await expect(page.locator('[data-fifths="0"] .learn-circle__minor')).toHaveText('Am');
+    await expect(page.locator('.learn-circle__count')).toHaveCount(0);
+  });
+
+  test('drills the relative minor of a named major key', async ({ page }) => {
+    await openAt(page, 2);
+    await expect(page.getByRole('heading', { name: 'Find the relative minor' })).toBeVisible();
+    const prompt = page.locator('.learn-exercise__prompt');
+    await expect(prompt).toHaveText('Play the home note of C major’s relative minor.');
+    await expect(progressLine(page)).toHaveText('0 of 6');
+    await playKey(page, 'KeyA'); // C, the major home itself
+    await settleDrillHold(page);
+    await expect(progressLine(page)).toHaveText('0 of 6');
+    // A, E, G, F♯, B and D minor, for C, G, B♭, A, D and F major.
+    for (const [round, [code, nextKey]] of (
+      [
+        ['KeyH', 'G major'],
+        ['KeyD', 'B♭ major'],
+        ['KeyG', 'A major'],
+        ['KeyT', 'D major'],
+        ['KeyJ', 'F major'],
+      ] as const
+    ).entries()) {
+      await playKey(page, code);
+      await expect(progressLine(page)).toHaveText(`${round + 1} of 6`);
+      await expect(prompt).toHaveText(`Play the home note of ${nextKey}’s relative minor.`);
+    }
+    await playKey(page, 'KeyS');
+    await expect(progressLine(page)).toHaveText('Nicely done.');
+  });
+
+  test('plays natural minor by heart, where a white B starts it over', async ({ page }) => {
+    await openAt(page, 4);
+    await expect(page.getByRole('heading', { name: 'Natural minor by heart' })).toBeVisible();
+    for (const code of LOWER) await playKey(page, code);
+    await expect(progressLine(page)).toHaveText('5 of 8');
+    await playKey(page, B);
+    await expect(progressLine(page)).toHaveText('0 of 8');
+    for (const code of [...LOWER, B_FLAT, C, TOP_D]) await playKey(page, code);
+    await expect(progressLine(page)).toHaveText('Nicely done.');
+  });
+
+  test('plays harmonic minor by heart, where a plain C starts it over', async ({ page }) => {
+    await openAt(page, 8);
+    await expect(page.getByRole('heading', { name: 'Harmonic minor by heart' })).toBeVisible();
+    for (const code of [...LOWER, B_FLAT]) await playKey(page, code);
+    await expect(progressLine(page)).toHaveText('6 of 8');
+    await playKey(page, C);
+    await expect(progressLine(page)).toHaveText('0 of 8');
+    for (const code of [...LOWER, B_FLAT, C_SHARP, TOP_D]) await playKey(page, code);
+    await expect(progressLine(page)).toHaveText('Nicely done.');
+  });
+
+  test('reads melodic minor up, and natural minor down', async ({ page }) => {
+    await openAt(page, 10);
+    await expect(page.getByRole('heading', { name: 'Melodic minor from the page' })).toBeVisible();
+    await expect(progressLine(page)).toHaveText('0 of 15');
+    // Down through the raised C♯ is the wrong way home.
+    for (const code of [...MELODIC.slice(0, 8), C_SHARP]) await playKey(page, code);
+    await expect(progressLine(page)).toHaveText('0 of 15');
+    for (const code of MELODIC) await playKey(page, code);
+    await expect(progressLine(page)).toHaveText('Nicely done.');
+  });
+
+  test('asks which minor scale it hears, and corrects a wrong answer', async ({ page }) => {
+    test.setTimeout(90_000);
+    await openAt(page, 11);
+    await expect(page.getByRole('heading', { name: 'Which minor is it?' })).toBeVisible();
+    // Heard, never seen: no stave, no diagram, and no key lit on the piano.
+    await expect(page.locator('.learn-quiz .learn-staff__canvas')).toHaveCount(0);
+    await expect(page.locator('.learn-quiz .piano-key')).toHaveCount(0);
+    const hear = page.getByRole('button', { name: 'Hear it' });
+    const answer = (form: string) => page.getByRole('button', { name: `Answer ${form}` });
+    await expect(answer('Natural')).toBeDisabled();
+    await expect(hear).toBeEnabled();
+    await hear.click();
+    await expect(answer('Harmonic')).toBeEnabled();
+    await answer('Harmonic').click();
+    await expect(page.getByText('That one was natural.')).toBeVisible();
+    await expect(nextButton(page)).toBeDisabled();
+
+    // Each scale lasts four seconds, and is heard before it can be named.
+    for (const [round, form] of [
+      'Natural',
+      'Harmonic',
+      'Melodic',
+      'Harmonic',
+      'Natural',
+      'Melodic',
+    ].entries()) {
+      if (round > 0) {
+        await expect(hear).toBeEnabled({ timeout: 10_000 });
+        await hear.click();
+      }
+      await expect(answer(form)).toBeEnabled();
+      await answer(form).click();
+    }
+    await expect(page.locator('.learn-quiz__status')).toHaveText('Nicely done.');
+    await expect(nextButton(page)).toBeEnabled();
+  });
+
+  test('plays the melodic line in time', async ({ page }) => {
+    test.setTimeout(90_000);
+    await openAt(page, 12);
+    await expect(page.getByRole('heading', { name: 'Melodic minor in time' })).toBeVisible();
+    await playKeysInTime(
+      page,
+      MELODIC.map((code, beat) => [code, beat] as const),
+    );
+    await expect(progressLine(page)).toHaveText('Nicely done.');
+  });
+
+  test('hands off Für Elise slowed down and looping, right hand in Training', async ({ page }) => {
+    await openAt(page, 13);
+    await expect(page.getByRole('heading', { name: 'That is chapter four' })).toBeVisible();
+    await page.getByRole('button', { name: 'Practise Für Elise on Play' }).click();
+    await expect(page.locator('.play-header__title')).toHaveText('Für Elise', { timeout: 30_000 });
+    await expect(page.getByRole('button', { name: 'Playback speed: 60%' })).toBeVisible();
+    await expect(page.locator('.transport__loop')).toHaveAttribute('aria-pressed', 'true');
     await expect.poll(() => persistedSetting(page, 'playbackMode')).toBe('training-right');
   });
 });

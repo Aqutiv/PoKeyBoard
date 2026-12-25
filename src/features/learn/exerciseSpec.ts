@@ -15,6 +15,13 @@ export type PitchClass = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
 /** Whether a triad's third is the big one (4 half steps) or the small one (3). */
 export type ChordQuality = 'major' | 'minor';
 
+/**
+ * The three forms a minor scale takes. They share their first five notes and
+ * part at the sixth and seventh, which are raised or left as they are. The
+ * melodic form is the way up: coming down it is the natural one.
+ */
+export type MinorForm = 'natural' | 'harmonic' | 'melodic';
+
 /** A named triad: "A minor" is `{ root: 9, quality: 'minor' }`. */
 export interface NamedChord {
   root: PitchClass;

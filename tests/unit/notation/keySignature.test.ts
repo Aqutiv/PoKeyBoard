@@ -6,6 +6,8 @@ import {
   letterPitchClass,
   majorTonicName,
   majorTonicPitchClass,
+  minorTonicName,
+  minorTonicPitchClass,
   normalizeFifths,
   signatureAccidental,
   signatureSteps,
@@ -55,14 +57,26 @@ describe('key signatures', () => {
     ]);
   });
 
-  it('agrees with the key it names, for every signature', () => {
-    const LETTERS = 'CDEFGAB';
+  it('finds the relative minor three half steps below the major home', () => {
+    // C, G and F major: A, E and D minor.
+    expect([0, 1, -1].map(minorTonicPitchClass)).toEqual([9, 4, 2]);
     for (let fifths = -7; fifths <= 7; fifths += 1) {
-      const name = majorTonicName(fifths);
+      expect((minorTonicPitchClass(fifths) + 3) % 12).toBe(majorTonicPitchClass(fifths));
+    }
+  });
+
+  it('agrees with the keys it names, major and minor, for every signature', () => {
+    const LETTERS = 'CDEFGAB';
+    const named = (name: string): number => {
       const letter = LETTERS.indexOf(name.charAt(0));
       const alter = name.endsWith('♯') ? 1 : name.endsWith('♭') ? -1 : 0;
-      const pitchClass = (letterPitchClass(letter) + alter + 12) % 12;
-      expect(majorTonicPitchClass(fifths), name).toBe(pitchClass);
+      return (letterPitchClass(letter) + alter + 12) % 12;
+    };
+    for (let fifths = -7; fifths <= 7; fifths += 1) {
+      const major = majorTonicName(fifths);
+      const minor = minorTonicName(fifths);
+      expect(majorTonicPitchClass(fifths), major).toBe(named(major));
+      expect(minorTonicPitchClass(fifths), `${minor} minor`).toBe(named(minor));
     }
   });
 });

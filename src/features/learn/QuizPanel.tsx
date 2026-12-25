@@ -10,7 +10,7 @@ import { QUIZ_HIGH_MIDI, QUIZ_LOW_MIDI, type QuizSession } from './useQuiz';
 interface QuizPanelProps {
   session: QuizSession;
   /**
-   * Play an ear round's chord. The runner's demo player, lock and all: a
+   * Play an ear round's chord or scale. The runner's demo player, lock and all: a
    * scheduled note cannot be unscheduled, so a second press while the first
    * is still sounding must be refused rather than stacked on top.
    */
@@ -20,9 +20,9 @@ interface QuizPanelProps {
 }
 
 /*
- * Each of these switches over the question's kind, like the runner's
- * `canAdvance`: a new kind of question is a compile error here rather than a
- * round quietly asked in another kind's words.
+ * Each of these is exhaustive, like the runner's `canAdvance` — the prompt over
+ * the question's kind, the other two over the kinds of answer. A new one is a
+ * compile error here rather than a round quietly asked in another kind's words.
  */
 
 /** What the round asks, in words. */
@@ -34,42 +34,50 @@ function promptFor(session: QuizSession, m: Messages): string {
       return m.learn.readNotePrompt;
     case 'chordQuality':
       return m.learn.chordQualityPrompt;
+    case 'minorForm':
+      return m.learn.minorFormPrompt;
     case 'keySignature':
       return m.learn.keySignaturePrompt;
   }
 }
 
-/** Answer button `index`'s words: a note's name, a key's, or a chord's quality. */
+/** Answer button `index`'s words: a note's name, a key's, or what the ear is asked for. */
 function choiceLabel(session: QuizSession, index: number, m: Messages): string {
+  // By the key, not the home note: F♯ major and G♭ major share one.
+  if (session.keys) return majorTonicName(session.keys[index] ?? 0);
   const choice = session.choices[index] ?? 0;
-  switch (session.kind) {
-    case 'keySignature':
-      // By the key, not the home note: F♯ major and G♭ major share one.
-      return majorTonicName(session.keys?.[index] ?? 0);
-    case 'nameTheKey':
-    case 'readNote':
-    case 'chordQuality':
-      return typeof choice === 'number'
-        ? noteLabel(choice, session.spelling)
-        : m.learn.chordQualityAnswer[choice];
+  switch (choice) {
+    case 'major':
+    case 'minor':
+      return m.learn.chordQualityAnswer[choice];
+    case 'natural':
+    case 'harmonic':
+    case 'melodic':
+      return m.learn.minorFormAnswer[choice];
+    default:
+      return noteLabel(choice, session.spelling);
   }
 }
 
 /** What a wrong answer is corrected to. */
 function correctionFor(session: QuizSession, m: Messages): string {
-  switch (session.kind) {
-    case 'keySignature':
-      // The round's own key, never a note built from `midi`: a signature
-      // round draws no key to build one from.
-      return m.learn.keySignatureWrong({
-        key: m.learn.majorKey({ note: majorTonicName(session.signature ?? 0) }),
-      });
-    case 'nameTheKey':
-    case 'readNote':
-    case 'chordQuality':
-      return typeof session.correct === 'number'
-        ? m.learn.quizWrong({ answer: noteLabel(session.midi, session.spelling) })
-        : m.learn.chordQualityWrong({ answer: m.learn.chordQuality[session.correct] });
+  // The round's own key, never a note built from `midi`: a signature round
+  // draws no key to build one from.
+  if (session.signature !== null) {
+    return m.learn.keySignatureWrong({
+      key: m.learn.majorKey({ note: majorTonicName(session.signature) }),
+    });
+  }
+  switch (session.correct) {
+    case 'major':
+    case 'minor':
+      return m.learn.chordQualityWrong({ answer: m.learn.chordQuality[session.correct] });
+    case 'natural':
+    case 'harmonic':
+    case 'melodic':
+      return m.learn.minorFormWrong({ answer: m.learn.minorForm[session.correct] });
+    default:
+      return m.learn.quizWrong({ answer: noteLabel(session.midi, session.spelling) });
   }
 }
 
@@ -84,13 +92,13 @@ function correctionFor(session: QuizSession, m: Messages): string {
  */
 export function QuizPanel({ session, onHear, hearing }: QuizPanelProps) {
   const m = useMessages();
-  const byEar = session.kind === 'chordQuality';
+  const byEar = session.kind === 'chordQuality' || session.kind === 'minorForm';
 
   return (
     <div className="learn-quiz">
       {byEar ? (
-        // Nothing to look at on purpose: a triad drawn on a staff can be told
-        // major or minor by counting, and this question is about the sound.
+        // Nothing to look at on purpose: a chord or a scale drawn on a staff can
+        // be told by counting, and this question is about the sound.
         <button
           type="button"
           className="btn btn--small learn-quiz__hear"

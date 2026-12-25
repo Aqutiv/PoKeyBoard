@@ -74,6 +74,10 @@ function drillPrompt(round: DrillRound | null, m: Messages): string {
         key: m.learn.majorKey({ note: majorTonicName(round.key ?? 0) }),
         degree: round.degree ?? 1,
       });
+    case 'relativeMinor':
+      return m.learn.playRelativeMinor({
+        key: m.learn.majorKey({ note: majorTonicName(round.key ?? 0) }),
+      });
     case 'namedKey':
       return m.learn.playNote({ note: round.label });
   }
@@ -428,6 +432,7 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
           <CircleOfFifths
             highlight={visual.highlight}
             highlightSecondary={visual.highlightSecondary}
+            relativeMinors={visual.relativeMinors}
             ariaLabel={m.learn.circleLabel}
           />
         );

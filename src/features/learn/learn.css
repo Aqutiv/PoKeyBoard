@@ -570,7 +570,8 @@
 
 /* Sizes are in the drawing's own units, so the text scales with the ring. */
 .learn-circle__name,
-.learn-circle__count {
+.learn-circle__count,
+.learn-circle__minor {
   text-anchor: middle;
   dominant-baseline: central;
 }
@@ -592,6 +593,17 @@
 .learn-circle__count {
   fill: var(--text-dim);
   font-size: 9px;
+}
+
+/* A key's relative minor, where its count otherwise stands. A name to read
+   rather than a tally, so it is larger and in the text colour. */
+.learn-circle__minor {
+  fill: var(--text);
+  font-size: 10px;
+}
+
+.learn-circle__minor--pair {
+  font-size: 8.5px;
 }
 
 .learn-upcoming {

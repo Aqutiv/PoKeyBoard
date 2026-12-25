@@ -13,7 +13,7 @@ must agree.
 |              | Built | Remaining |
 | ------------ | ----- | --------- |
 | Beginner     | 10    | 0         |
-| Intermediate | 3     | 7         |
+| Intermediate | 4     | 6         |
 | Advanced     | 0     | 10        |
 
 ---
@@ -65,7 +65,7 @@ _One piece in C → several keys, with real accompaniment._
 
 | #   | Chapter                       | Teaches                                                                               | Exercises validate                                                        |
 | --- | ----------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| 4   | Minor Keys                    | Relative vs. parallel minor; natural, harmonic and melodic; the raised leading tone   | the three minor scales from one root; the relative minor of a given major |
+| 4   | **Minor Keys** ✅             | Relative vs. parallel minor; natural, harmonic and melodic; the raised leading tone   | the three minor scales from one root; the relative minor of a given major |
 | 5   | Intervals — By Eye and By Ear | 2nd through octave; major/minor/perfect; how each looks and sounds                    | play a named interval above a note; hear one and play it back             |
 | 6   | Inversions & Voice Leading    | Root position, 1st, 2nd; why inversions smooth a progression; move the least distance | a triad in all three positions; re-voice a progression                    |
 
@@ -160,14 +160,16 @@ Four step kinds (`src/features/learn/types.ts`):
 - `exercise` — carries an `ExerciseSpec`; the user plays it.
 - `quiz` — recognition instead of production; the app shows something and the
   user names it. Question kinds: `nameTheKey`, `readNote`, `chordQuality`,
-  `keySignature`. `chordQuality` plays a triad and asks "major or minor?", the
-  one question the course asks of the ear alone. Its chord is **heard, never
-  drawn**: on a staff it could be told apart by counting. A "Hear it" button
-  plays it through the runner's own demo lock (`playDemo`), shared with Listen
-  and "Show me", because a scheduled note cannot be unscheduled.
+  `minorForm`, `keySignature`. Two are asked of the ear alone: `chordQuality`
+  plays a triad and asks "major or minor?", and `minorForm` plays a minor scale
+  climbing one octave and asks "natural, harmonic or melodic?". What they play
+  is **heard, never drawn**: on a staff it could be told apart by counting. A
+  "Hear it" button plays it through the runner's own demo lock (`playDemo`),
+  shared with Listen and "Show me", because a scheduled note cannot be
+  unscheduled, and a round takes no answer until its sound has been played.
   `keySignature` draws a signature and nothing else, and asks for its major
-  key. Answers are ids (`QuizChoice`: a pitch class or a quality) and the
-  panel turns them into words — a key by its home note's pitch class, with
+  key. Answers are ids (`QuizChoice`: a pitch class, a quality or a form) and
+  the panel turns them into words — a key by its home note's pitch class, with
   the session's `keys` saying which key each button stands for, since a pitch
   class alone cannot tell F♯ major from G♭ major. The buttons stand in circle
   order, flats to sharps, whatever order the pool asks in.
@@ -186,6 +188,9 @@ Four step kinds (`src/features/learn/types.ts`):
   major, play degree 3."), for knowing where a scale's black keys land without
   walking up from home; unlike `scaleDegree` it moves between keys, so it has
   to name them, and it never asks degree 1, whose answer the name gives away.
+  `relativeMinor` names a major key and asks for its relative minor's home
+  note, again in any octave; the prompt never names the minor key, whose name
+  is the answer.
   A round carries its pool's `kind`, which the runner's prompt switches on.
 
 A correct answer is **held on screen for 500ms** before the next round replaces
@@ -287,22 +292,23 @@ The **circle of fifths** is a visual of its own (`circle`), drawn by
 `CircleOfFifths` from the slots in `circleSlots.ts`: twelve major keys
 clockwise from C, the bottom slot standing for both six sharps and six flats.
 It takes two tints by key, as the keyboard diagram does, and the catalog holds
-them apart the same way.
+them apart the same way. Inside the ring stands each key's count of sharps or
+flats, or, with `relativeMinors`, the minor key that shares them ("Am").
 
 `ExerciseSpec` kinds (`src/features/learn/exerciseSpec.ts`), and who needs them:
 
-| Kind            | Means                                                      | Used by            |
-| --------------- | ---------------------------------------------------------- | ------------------ |
-| `distinctKeys`  | any N different keys                                       | B1                 |
-| `risingLeap`    | a note, then one at least N semitones higher               | B1                 |
-| `pitchClass`    | one named pitch class, optionally in N octaves             | B1, B2, B3, I2, I3 |
-| `blackKeyGroup` | a whole group of 2 or 3 black keys                         | B1                 |
-| `interval`      | two notes N semitones apart, optionally pitch-class pinned | B1, B3, I5         |
-| `exactKeys`     | exactly these midis                                        | B5, B9, A1         |
-| `sequence`      | these pitch classes in this order, optionally up/down      | B2, B3, I2, I3     |
-| `rhythm`        | these beat offsets, in time with the click                 | B6, I7, A4         |
-| `playAlong`     | a written line, in order — optionally in time, as chords   | B7–B10, I1–I3, A6  |
-| `chord`         | a named triad, root position, any octave, nothing extra    | B9, I6, A1         |
+| Kind            | Means                                                      | Used by           |
+| --------------- | ---------------------------------------------------------- | ----------------- |
+| `distinctKeys`  | any N different keys                                       | B1                |
+| `risingLeap`    | a note, then one at least N semitones higher               | B1                |
+| `pitchClass`    | one named pitch class, optionally in N octaves             | B1, B2, B3, I2–I4 |
+| `blackKeyGroup` | a whole group of 2 or 3 black keys                         | B1                |
+| `interval`      | two notes N semitones apart, optionally pitch-class pinned | B1, B3, I5        |
+| `exactKeys`     | exactly these midis                                        | B5, B9, A1        |
+| `sequence`      | these pitch classes in this order, optionally up/down      | B2, B3, I2–I4     |
+| `rhythm`        | these beat offsets, in time with the click                 | B6, I7, A4        |
+| `playAlong`     | a written line, in order — optionally in time, as chords   | B7–B10, I1–I4, A6 |
+| `chord`         | a named triad, root position, any octave, nothing extra    | B9, I6, A1        |
 
 An `interval` with no `lowerPitchClass` and no `together` reads the cumulative
 candidate set, which makes it "any two keys N semitones apart" rather than one
@@ -372,12 +378,15 @@ setting — so the button says so. Chapter 7's melody _is_ that track's events,
 imported from `tracks/odeToJoyFirstSteps.ts`; chapter 10 hands off to "A
 Beautiful Day", whose tune runs over the very I–V–vi–IV it teaches. A hand-off
 can also set Play up to practise (`speed`, `loopBeats`): Intermediate chapter 1
-opens that same tune at 60% speed, looping the bars it practised. They are
+opens that same tune at 60% speed, looping the bars it practised, and chapter 4
+opens Für Elise at 60%, looping its theme's first eight bars. They are
 applied through the calls Play's own speed menu and loop button make, so the
 result is indistinguishable from marking them by hand (`handoff.ts`). The
-track may be a Classics score as well as an authored one: Intermediate
-chapters 2 and 3 open Petzold's Minuet in G and Pachelbel's Canon in D, named
-through `libraryTrackSummary` like any Library entry. A score is fetched the first time it is opened, so
+track may be a Classics score as well as an authored one: Intermediate chapter
+2 opens Petzold's Minuet in G, named through `libraryTrackSummary` like any
+Library entry, while chapter 3 opens the authored "Canon in D (first steps)".
+A track opened for one hand must name the staff of every note, or a left hand
+that reaches middle C is given to the right. A score is fetched the first time it is opened, so
 offline the hand-off cannot load it — it lands on the Library instead of an
 empty Play, in the piece's folder and searched for it. The folder alone would
 not do: the Library restores the last search typed there, which could hide
