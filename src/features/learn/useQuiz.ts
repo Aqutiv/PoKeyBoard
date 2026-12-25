@@ -1,9 +1,16 @@
 import { useState } from 'react';
 import { majorTonicPitchClass } from '@/features/notation/keySignature';
+import type { TrackEvent } from '@/features/library/trackBuilder';
 import type { StaffMode } from '@/features/notation/scoreRenderer';
 import { midiToNoteName } from '@/utils/midi';
-import { triadMidis, type ChordQuality, type NamedChord, type PitchClass } from './exerciseSpec';
-import { DEFAULT_STAFF_BASE_MIDI } from './drill';
+import {
+  triadMidis,
+  type ChordQuality,
+  type MinorForm,
+  type NamedChord,
+  type PitchClass,
+} from './exerciseSpec';
+import { DEFAULT_STAFF_BASE_MIDI, MINOR_SCALE_STEPS } from './drill';
 import type { NoteSpelling } from './noteLabel';
 import { roundEntryAt } from './rounds';
 import { signaturePhrase, singleNotePhrase, staffModeFor } from './staffPhrase';
@@ -16,14 +23,17 @@ export const QUIZ_HIGH_MIDI = 72;
 
 /**
  * One answer button: a note, named by its pitch class, or — for a question
- * asked of the ear — a chord's quality. The panel turns either into words. A
+ * asked of the ear — a chord's quality or a minor scale's form. The panel
+ * turns any of them into words. A
  * key is answered by its home note, so a key question's choices are pitch
  * classes too; `keys` says which key each one stands for.
  */
-export type QuizChoice = PitchClass | ChordQuality;
+export type QuizChoice = PitchClass | ChordQuality | MinorForm;
 
 const EMPTY_POOL: readonly PitchClass[] = [];
 const QUALITIES: readonly ChordQuality[] = ['major', 'minor'];
+/** In the order they are taught, each one note further from the last. */
+const MINOR_FORMS: readonly MinorForm[] = ['natural', 'harmonic', 'melodic'];
 
 export interface QuizSession {
   /** The key currently highlighted, as a midi number. Unused by an ear round. */
@@ -39,23 +49,23 @@ export interface QuizSession {
   correct: QuizChoice;
   /** Which name the buttons and the diagram show a black key under. */
   spelling: NoteSpelling;
-  /** How the question is asked: a lit key, a note or a signature on a staff, or a chord heard. */
+  /** How the question is asked: a lit key, a note or a signature on a staff, or a chord or scale heard. */
   kind: QuizQuestion['kind'];
   /** For a reading or key-signature round, the staff to draw. */
   phrase: LearnPhrase | null;
   /**
-   * For an ear round, the chord to play when asked. Never drawn: a triad on a
-   * staff can be told major or minor by counting, and this question is about
-   * what it sounds like.
+   * For an ear round, the chord or scale to play when asked. Never drawn: on a
+   * staff either can be told by counting, and this question is about what it
+   * sounds like.
    */
   hear: LearnPhrase | null;
   /**
-   * An ear round whose chord has not been played yet. Its answers wait: a
+   * An ear round whose sound has not been played yet. Its answers wait: a
    * listening question answered without listening grades a memorised answer
    * order, not the ear.
    */
   needsHearing: boolean;
-  /** Record that this round's chord was played. */
+  /** Record that this round's chord or scale was played. */
   markHeard: () => void;
   /** Which staves that phrase is drawn on. */
   staves: StaffMode;
@@ -97,6 +107,35 @@ export function triadPhrase(chord: NamedChord): LearnPhrase {
       events: [[0, names, 2, 0.7, 'treble']],
     };
     triadCache.set(key, phrase);
+  }
+  return phrase;
+}
+
+const minorScaleCache = new Map<string, LearnPhrase>();
+
+/**
+ * A minor scale to listen to: up one octave in eighth notes, from the home
+ * note above middle C. Quick enough that six rounds of it are not a wait, slow
+ * enough to hear the two notes that tell the forms apart. Cached for the
+ * reason `triadPhrase` is.
+ */
+export function minorScalePhrase(tonic: PitchClass, form: MinorForm): LearnPhrase {
+  const key = `${tonic}|${form}`;
+  let phrase = minorScaleCache.get(key);
+  if (!phrase) {
+    const home = QUIZ_BASE_MIDI + tonic;
+    phrase = {
+      bpm: 60,
+      timeSignature: { numerator: 4, denominator: 4 },
+      events: [...MINOR_SCALE_STEPS[form], 12].map((offset, i): TrackEvent => [
+        i / 2,
+        midiToNoteName(home + offset),
+        0.5,
+        0.7,
+        'treble',
+      ]),
+    };
+    minorScaleCache.set(key, phrase);
   }
   return phrase;
 }
@@ -180,6 +219,15 @@ export function quizRoundAt(question: QuizQuestion | undefined, round: number): 
         hear: chord ? triadPhrase(chord) : null,
       };
     }
+    case 'minorForm': {
+      const form = roundEntryAt(question.forms, round);
+      return {
+        ...noteRound(EMPTY_POOL, round, undefined),
+        correct: form ?? 0,
+        choices: MINOR_FORMS,
+        hear: form ? minorScalePhrase(question.tonic, form) : null,
+      };
+    }
     case 'keySignature': {
       const signature = roundEntryAt(question.signatures, round);
       const keys = inCircleOrder(question.signatures);
@@ -213,7 +261,7 @@ export function quizRoundAt(question: QuizQuestion | undefined, round: number): 
 export function useQuiz(step: QuizStep | null): QuizSession {
   const [round, setRound] = useState(0);
   const [wrong, setWrong] = useState<QuizChoice | null>(null);
-  /** The last round whose chord was played; -1 before any. */
+  /** The last round whose sound was played; -1 before any. */
   const [heardRound, setHeardRound] = useState(-1);
 
   // Same render-phase reset as useExercise: an effect would paint the new step
@@ -231,7 +279,7 @@ export function useQuiz(step: QuizStep | null): QuizSession {
   const satisfied = total > 0 && round >= total;
 
   const asked = quizRoundAt(question, round);
-  // Each round's chord must be played before it can be answered — a new round
+  // Each round's sound must be played before it can be answered — a new round
   // is a new question, so hearing the last one does not count.
   const needsHearing = asked.hear !== null && heardRound !== round && !satisfied;
 

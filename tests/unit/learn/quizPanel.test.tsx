@@ -148,3 +148,50 @@ describe('QuizPanel: a key signature', () => {
     expect(screen.getByRole('img', { name: 'Key signature: 6 flats' })).toBeTruthy();
   });
 });
+
+describe('QuizPanel: a minor scale, by ear', () => {
+  const SCALES: QuizStep = {
+    id: 'whichMinor',
+    kind: 'quiz',
+    rounds: 2,
+    question: { kind: 'minorForm', tonic: 2, forms: ['harmonic', 'natural'] },
+  };
+
+  function ScaleHarness() {
+    const session = useQuiz(SCALES);
+    return <QuizPanel session={session} onHear={async () => true} hearing={false} />;
+  }
+
+  beforeEach(() => {
+    render(
+      <I18nContext.Provider value={{ language: 'en', locale: 'en', m: en }}>
+        <ScaleHarness />
+      </I18nContext.Provider>,
+    );
+  });
+  afterEach(cleanup);
+
+  const answers = () => screen.getAllByRole<HTMLButtonElement>('button', { name: /^Answer / });
+
+  it('asks which of the three forms it is, with nothing drawn to count from', () => {
+    expect(screen.getByText('Natural, harmonic or melodic?')).toBeTruthy();
+    expect(answers().map((button) => button.textContent)).toEqual([
+      'Natural',
+      'Harmonic',
+      'Melodic',
+    ]);
+    expect(screen.queryByRole('img')).toBeNull();
+  });
+
+  it('locks the answers until the scale is heard, then names the right form', async () => {
+    expect(answers().every((button) => button.disabled)).toBe(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Hear it' }));
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Answer Melodic' }));
+    expect(screen.getByText('That one was harmonic.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Answer Harmonic' }));
+    expect(screen.getByText('1 of 2')).toBeTruthy();
+    expect(answers().every((button) => button.disabled)).toBe(true);
+  });
+});

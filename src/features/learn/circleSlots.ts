@@ -1,4 +1,4 @@
-import { majorTonicName } from '@/features/notation/keySignature';
+import { majorTonicName, minorTonicName } from '@/features/notation/keySignature';
 
 /**
  * The circle of fifths, as data: the twelve major keys in a ring, each named
@@ -35,4 +35,14 @@ export function circleCount(slot: number): string {
   if (slot === MEETING) return `${MEETING}♯/${MEETING}♭`;
   if (slot === 0) return '0';
   return slot > 0 ? `${slot}♯` : `${-slot}♭`;
+}
+
+/**
+ * A slot's relative minor, as chord symbols write a minor: "Am". Two names at
+ * the bottom, D♯m and E♭m, kept apart so the drawing can stack them: side by
+ * side they would run into their neighbours, B♭m and G♯m.
+ */
+export function circleMinorNames(slot: number): readonly string[] {
+  const signatures = slot === MEETING ? [MEETING, -MEETING] : [slot];
+  return signatures.map((fifths) => `${minorTonicName(fifths)}m`);
 }

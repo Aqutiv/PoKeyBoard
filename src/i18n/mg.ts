@@ -359,7 +359,7 @@ export const mg: Messages = {
     practiseOnPlayHint:
       'Misokatra amin’ny Fanazaran-tena izy, ka miandry anao amin’ny naoty tsirairay ny Mitendry.',
     practiseOnPlayToolsHint: ({ speed }) =>
-      `Misokatra amin’ny Fanazaran-tena amin’ny hafainganam-pandeha ${speed}% izy, ary averimberina ireo fizarana nianaranao teto.`,
+      `Misokatra amin’ny Fanazaran-tena amin’ny hafainganam-pandeha ${speed}% izy, ary averimberina ny ampahany iray.`,
     backToChapters: 'Hiverina amin’ny toko',
     quizPrompt: 'Kitendry inona no voamariky?',
     quizCorrect: 'Marina.',
@@ -368,6 +368,8 @@ export const mg: Messages = {
     playNote: ({ note }) => `Tendreo ${note}.`,
     playDegree: ({ degree }) => `Tendreo ny ambaratonga ${degree}.`,
     playDegreeInKey: ({ key, degree }) => `Ao amin’ny ${key}, tendreo ny ambaratonga ${degree}.`,
+    playRelativeMinor: ({ key }) =>
+      `Tendreo ny naoty fototry ny lakile kely mifandray amin’ny ${key}.`,
     readNotePrompt: 'Naoty inona ity?',
     playWhatYouSee: 'Tendreo ny naoty hita.',
     chordQuality: { major: 'majeur', minor: 'mineur' },
@@ -377,6 +379,10 @@ export const mg: Messages = {
     hearIt: 'Henoy',
     chordQualityPrompt: 'Majeur sa mineur?',
     chordQualityWrong: ({ answer }) => `${answer} ilay teo.`,
+    minorFormPrompt: 'Voajanahary, harmonika sa melodika?',
+    minorForm: { natural: 'voajanahary', harmonic: 'harmonika', melodic: 'melodika' },
+    minorFormAnswer: { natural: 'Voajanahary', harmonic: 'Harmonika', melodic: 'Melodika' },
+    minorFormWrong: ({ answer }) => `${answer} ilay teo.`,
     keySignaturePrompt: 'Lakile lehibe inona no ananan’io famantarana io?',
     majorKey: ({ note }) => `${note} lehibe`,
     keySignatureWrong: ({ key }) => `Io famantarana io dia an’i ${key}.`,

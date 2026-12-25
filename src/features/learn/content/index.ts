@@ -59,6 +59,9 @@ const PROSE: Partial<
   scalesBeyondC: {
     en: () => import('./en/scalesBeyondC').then((m) => m.scalesBeyondCEn),
   },
+  minorKeys: {
+    en: () => import('./en/minorKeys').then((m) => m.minorKeysEn),
+  },
 };
 
 /**

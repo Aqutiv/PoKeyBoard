@@ -3,7 +3,7 @@ import type { TrackEvent } from '@/features/library/trackBuilder';
 import type { ScoreChrome, StaffMode } from '@/features/notation/scoreRenderer';
 import type { PlaybackMode } from '@/features/transport/modes';
 import type { Messages } from '@/i18n/types';
-import type { ExerciseSpec, NamedChord, PitchClass } from './exerciseSpec';
+import type { ExerciseSpec, MinorForm, NamedChord, PitchClass } from './exerciseSpec';
 import type { NoteSpelling } from './noteLabel';
 import type { LearnLevelId } from './levels';
 
@@ -186,6 +186,17 @@ export type DrillPool =
     }
   | {
       /**
+       * The round names a major key — "Play the home note of G major's
+       * relative minor." — and the user plays that note, in any octave. The
+       * two keys share a signature, so this is what lets a player read one
+       * signature as either.
+       */
+      kind: 'relativeMinor';
+      /** Major keys in fifths — sharps positive, flats negative. */
+      keys: readonly number[];
+    }
+  | {
+      /**
        * The round names a degree of a major scale — "play degree 5" — and the
        * user plays it, in any octave. Knowing a scale is knowing where each of
        * its steps lives, not only reciting them in order.
@@ -224,12 +235,26 @@ export type QuizQuestion =
   | {
       /**
        * A triad is heard, never seen, and the answer is its quality: major or
-       * minor. The only question the course asks of the ear alone — the third
-       * decides the mood, and the mood is something you hear.
+       * minor. Asked of the ear alone — the third decides the mood, and the
+       * mood is something you hear.
        */
       kind: 'chordQuality';
       /** Drawn from in the shared stride order. */
       chords: readonly NamedChord[];
+    }
+  | {
+      /**
+       * A minor scale is heard climbing, never seen, and the answer is its
+       * form: natural, harmonic or melodic. They part only at the sixth and
+       * seventh degrees, and what those do to the pull towards home is a
+       * thing to hear. Climbing, because coming down the melodic form is the
+       * natural one.
+       */
+      kind: 'minorForm';
+      /** The scale's home note, played in the octave above middle C. */
+      tonic: PitchClass;
+      /** Drawn from in the shared stride order. */
+      forms: readonly MinorForm[];
     }
   | {
       /**
@@ -311,6 +336,11 @@ export type LearnVisual =
       highlight?: readonly number[];
       /** Ringed, for showing one group apart from another. */
       highlightSecondary?: readonly number[];
+      /**
+       * Name each key's relative minor inside the ring, where the count of its
+       * sharps or flats otherwise stands.
+       */
+      relativeMinors?: true;
     };
 
 /**

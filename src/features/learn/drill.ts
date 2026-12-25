@@ -1,8 +1,9 @@
-import { majorTonicPitchClass } from '@/features/notation/keySignature';
+import { majorTonicPitchClass, minorTonicPitchClass } from '@/features/notation/keySignature';
 import type { StaffMode } from '@/features/notation/scoreRenderer';
 import {
   DEFAULT_ONSET_WINDOW_MS,
   type ExerciseSpec,
+  type MinorForm,
   type NamedChord,
   type PitchClass,
   type Togetherness,
@@ -31,7 +32,8 @@ export interface DrillRound {
   degree?: number;
   /**
    * For a degree round that moves between keys, the key it is in, in fifths —
-   * the prompt names it beside the degree.
+   * the prompt names it beside the degree. For a relative-minor round, the
+   * major key whose relative is asked for.
    */
   key?: number;
   /** For a chord round, the chord asked for — the prompt names it. */
@@ -52,6 +54,16 @@ const CHORD_TOGETHER: Togetherness = { overlap: true, onsetWindowMs: DEFAULT_ONS
 
 /** Semitones above the tonic of each degree of a major scale: W W H W W W H. */
 export const MAJOR_SCALE_STEPS: readonly number[] = [0, 2, 4, 5, 7, 9, 11];
+
+/**
+ * The same for each form of the minor scale, climbing. Natural is W H W W H W
+ * W; harmonic raises its seventh degree a half step, melodic its sixth too.
+ */
+export const MINOR_SCALE_STEPS: Record<MinorForm, readonly number[]> = {
+  natural: [0, 2, 3, 5, 7, 8, 10],
+  harmonic: [0, 2, 3, 5, 7, 8, 11],
+  melodic: [0, 2, 3, 5, 7, 9, 11],
+};
 
 /**
  * What round `round` asks for. Pure, so the whole round order is testable
@@ -98,6 +110,15 @@ export function drillRoundAt(pool: DrillPool, round: number): DrillRound | null 
       degree: asked.degree,
       key: asked.key,
     };
+  }
+
+  if (pool.kind === 'relativeMinor') {
+    const key = roundEntryAt(pool.keys, round);
+    if (key === undefined) return null;
+    // Any octave, as for every home note. The major key is named and its
+    // relative is not: that name would be the answer.
+    const pitchClass = minorTonicPitchClass(key) as PitchClass;
+    return { kind: pool.kind, spec: { kind: 'pitchClass', pitchClass }, label: '', key };
   }
 
   if (pool.kind === 'keyTonic') {

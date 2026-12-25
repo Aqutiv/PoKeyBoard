@@ -24,6 +24,7 @@ import { CHORDS_PEDAL_AND_HANDS } from '@/features/learn/chapters/chordsPedalAnd
 import { HOW_TO_PRACTISE, THEME_TRACK_BEAT } from '@/features/learn/chapters/howToPractise';
 import { KEY_SIGNATURES } from '@/features/learn/chapters/keySignatures';
 import { SCALES_BEYOND_C } from '@/features/learn/chapters/scalesBeyondC';
+import { MINOR_KEYS } from '@/features/learn/chapters/minorKeys';
 import { CIRCLE_SLOTS, slotHolds } from '@/features/learn/circleSlots';
 import { handoffTitle } from '@/features/learn/handoff';
 import { quizRoundAt } from '@/features/learn/useQuiz';
@@ -35,6 +36,7 @@ import {
   letterPitchClass,
   majorTonicName,
   majorTonicPitchClass,
+  minorTonicPitchClass,
   signatureSteps,
 } from '@/features/notation/keySignature';
 import { buildLibraryTake } from '@/features/library/trackBuilder';
@@ -43,7 +45,7 @@ import { PLAYBACK_SPEEDS } from '@/features/transport/modes';
 import { noteHand } from '@/domain/hands';
 import { createTakeTempoMap } from '@/domain/tempoMap';
 import { barDurationMs } from '@/utils/timing';
-import { MAJOR_SCALE_STEPS } from '@/features/learn/drill';
+import { MAJOR_SCALE_STEPS, MINOR_SCALE_STEPS } from '@/features/learn/drill';
 import { momentsOf } from '@/features/learn/phrase';
 import type { LearnChapter } from '@/features/learn/types';
 import { LIBRARY_TRACKS } from '@/features/library/catalog';
@@ -120,6 +122,7 @@ describe('learn catalog', () => {
       'howToPractise',
       'keySignatures',
       'scalesBeyondC',
+      'minorKeys',
     ]);
   });
 
@@ -145,6 +148,7 @@ describe('every authored chapter', () => {
     HOW_TO_PRACTISE,
     KEY_SIGNATURES,
     SCALES_BEYOND_C,
+    MINOR_KEYS,
   ];
 
   it('keeps the two tints of a diagram apart', () => {
@@ -1611,6 +1615,30 @@ describe('intermediate chapter one', () => {
   });
 });
 
+/**
+ * How many octaves up the letter rows must move for a climbing line, played
+ * from its anchor with every note as low as it can go — checking on the way
+ * that each note stays on the rows and on a screen that shows up to `high`.
+ */
+function shiftsFor(anchor: number, pitchClasses: readonly number[], high: number): number {
+  const COMPUTER_KEYBOARD_SPAN = 17;
+  let base = Math.floor(anchor / 12) * 12;
+  let previous = anchor - 1;
+  let shifts = 0;
+  for (const pitchClass of pitchClasses) {
+    let midi = previous + 1;
+    while (midi % 12 !== pitchClass) midi += 1;
+    while (midi - base > COMPUTER_KEYBOARD_SPAN) {
+      base += 12;
+      shifts += 1;
+    }
+    expect(midi, `${midi} is still on the rows`).toBeGreaterThanOrEqual(base);
+    expect(midi, `${midi} is on screen`).toBeLessThanOrEqual(high);
+    previous = midi;
+  }
+  return shifts;
+}
+
 describe('intermediate chapter two', () => {
   sharedChapterChecks(KEY_SIGNATURES);
 
@@ -1927,28 +1955,6 @@ describe('intermediate chapter three', () => {
   });
 
   it('climbs D and F on the letter rows from the C below, and G with one X', () => {
-    const COMPUTER_KEYBOARD_SPAN = 17;
-    /**
-     * How many octaves up the rows must move for a climbing line, played from
-     * its anchor with every note as low as it can go.
-     */
-    const shiftsFor = (anchor: number, pitchClasses: readonly number[], high: number) => {
-      let base = Math.floor(anchor / 12) * 12;
-      let previous = anchor - 1;
-      let shifts = 0;
-      for (const pitchClass of pitchClasses) {
-        let midi = previous + 1;
-        while (midi % 12 !== pitchClass) midi += 1;
-        while (midi - base > COMPUTER_KEYBOARD_SPAN) {
-          base += 12;
-          shifts += 1;
-        }
-        expect(midi, `${midi} is still on the rows`).toBeGreaterThanOrEqual(base);
-        expect(midi, `${midi} is on screen`).toBeLessThanOrEqual(high);
-        previous = midi;
-      }
-      return shifts;
-    };
     const shifts = Object.fromEntries(
       BY_HEART.map(([id]) => {
         const s = byHeart(id);
@@ -2070,5 +2076,223 @@ describe('intermediate chapter three', () => {
       [71, 28],
       [73, 30],
     ]);
+  });
+});
+
+describe('intermediate chapter four', () => {
+  sharedChapterChecks(MINOR_KEYS);
+
+  const D = 2;
+  const step = (id: string) => MINOR_KEYS.steps.find((s) => s.id === id);
+  const diagramOf = (id: string) => {
+    const visual = step(id)?.visual;
+    if (visual?.kind !== 'keyboard') throw new Error(`expected a keyboard diagram at ${id}`);
+    return visual;
+  };
+  const lineOf = (id: string) => {
+    const found = step(id);
+    if (found?.kind !== 'exercise' || found.spec.kind !== 'playAlong') {
+      throw new Error(`expected a playAlong line at ${id}`);
+    }
+    return found.spec;
+  };
+  const midisOf = (line: LearnPhrase): number[] => phraseToNotes(line).map((note) => note.midi);
+  /** A form of D minor, up one octave from D4. */
+  const dMinor = (form: keyof typeof MINOR_SCALE_STEPS) =>
+    [...MINOR_SCALE_STEPS[form], 12].map((offset) => 62 + offset);
+  const dMajor = [...MAJOR_SCALE_STEPS, 12].map((offset) => 62 + offset);
+
+  it('plays each form of one minor scale, drills the relative and asks the ear', () => {
+    const kinds = MINOR_KEYS.steps.map((s) => s.kind);
+    expect(kinds).toHaveLength(14);
+    expect(kinds.filter((kind) => kind === 'exercise')).toHaveLength(4);
+    expect(kinds.filter((kind) => kind === 'drill')).toHaveLength(1);
+    expect(kinds.filter((kind) => kind === 'quiz')).toHaveLength(1);
+  });
+
+  it('opens on one row of white keys heard from two homes', () => {
+    const listen = step('sameNotesNewHome')?.listen;
+    if (!listen) throw new Error('expected a Listen phrase');
+    const midis = midisOf(listen);
+    expect(midis.some(isBlackKey)).toBe(false);
+    expect(midis.slice(0, 8)).toEqual([...MAJOR_SCALE_STEPS, 12].map((offset) => 60 + offset));
+    expect(midis.slice(8)).toEqual([...MINOR_SCALE_STEPS.natural, 12].map((offset) => 69 + offset));
+    // Painted: A minor's home. Ringed: C major's.
+    const diagram = diagramOf('sameNotesNewHome');
+    expect(diagram.highlight?.map((midi) => midi % 12)).toEqual([9, 9]);
+    expect(diagram.highlightSecondary?.map((midi) => midi % 12)).toEqual([0, 0]);
+  });
+
+  it('names the relative minors on its circles, and marks the two the prose names', () => {
+    for (const id of ['relativeMinor', 'chapterComplete']) {
+      const visual = step(id)?.visual;
+      if (visual?.kind !== 'circle') throw new Error(`expected a circle at ${id}`);
+      expect(visual.relativeMinors, id).toBe(true);
+      expect(visual.highlight, id).toEqual([0]);
+    }
+    const visual = step('relativeMinor')?.visual;
+    // F, whose relative is the key the chapter plays.
+    expect(visual?.kind === 'circle' && visual.highlightSecondary).toEqual([-1]);
+    expect(minorTonicPitchClass(-1)).toBe(D);
+  });
+
+  it('drills the relative of six major keys, in any octave and within reach', () => {
+    const s = step('findTheRelative');
+    if (s?.kind !== 'drill' || s.drill.kind !== 'relativeMinor') {
+      throw new Error('expected a relative-minor drill');
+    }
+    // "Show me" would fire one fixed phrase at a note that changes every round,
+    // and a circle with the minors on it would be the answers.
+    expect(s.listen).toBeUndefined();
+    expect(s.visual).toBeUndefined();
+    expect(s.rounds).toBe(s.drill.keys.length);
+    const asked = Array.from({ length: s.rounds }, (_, round) => drillRoundAt(s.drill, round));
+    // The e2e plays these in this order: A, E, G, F♯, B and D.
+    expect(asked.map((round) => majorTonicName(round?.key ?? 99))).toEqual([
+      'C',
+      'G',
+      'B♭',
+      'A',
+      'D',
+      'F',
+    ]);
+    const answers = asked.map((round) => {
+      if (round?.spec.kind !== 'pitchClass') throw new Error('expected a pitch-class round');
+      expect(reachable(s.anchorMidi ?? 60, round.spec.pitchClass)).toBe(true);
+      return round.spec.pitchClass;
+    });
+    expect(answers).toEqual([9, 4, 7, 6, 11, 2]);
+    // "One of the answers is a black key."
+    expect(answers.filter((pitchClass) => isBlackKey(pitchClass))).toEqual([6]);
+  });
+
+  it('grades natural and harmonic by heart: climbing, on the letter rows, nothing to read', () => {
+    for (const [id, form] of [
+      ['playNatural', 'natural'],
+      ['playHarmonic', 'harmonic'],
+    ] as const) {
+      const s = step(id);
+      if (s?.kind !== 'exercise' || s.spec.kind !== 'sequence') {
+        throw new Error(`expected a scale by heart at ${id}`);
+      }
+      expect(s.spec.pitchClasses, id).toEqual(dMinor(form).map((midi) => midi % 12));
+      expect(s.spec.direction, id).toBe('up');
+      expect(s.visual, id).toBeUndefined();
+      expect(s.listen && midisOf(s.listen), id).toEqual(dMinor(form));
+      expect(s.fit, id).toEqual({ lowMidi: 62, highMidi: 74 });
+      expect(shiftsFor(s.anchorMidi ?? 0, s.spec.pitchClasses, 74), id).toBe(0);
+    }
+  });
+
+  it('reads melodic up and natural down, signing only the two raised notes', () => {
+    const { phrase, timed } = lineOf('readMelodic');
+    expect(timed).toBeUndefined();
+    expect(midisOf(phrase)).toEqual([
+      ...dMinor('melodic'),
+      ...dMinor('natural').slice(0, -1).reverse(),
+    ]);
+    expect(phrase.keySignature).toBe(-1);
+    // B♮ and C♯ going up. The bar line clears both, so C and B♭ need no sign.
+    expect(accidentalsOf(phrase)).toEqual([
+      [71, 'natural'],
+      [73, '#'],
+    ]);
+    // The same line, taught, read and then timed.
+    expect(lineOf('melodicInTime').phrase).toBe(phrase);
+    expect(lineOf('melodicInTime').timed).toBeDefined();
+    expect(step('melodicMinor')?.listen).toBe(phrase);
+  });
+
+  it('writes the raised seventh beside the note, under D minor’s one flat', () => {
+    const visual = step('leadingTone')?.visual;
+    if (visual?.kind !== 'staff') throw new Error('expected a staff');
+    expect(visual.phrase).toBe(step('leadingTone')?.listen);
+    expect(visual.phrase.keySignature).toBe(-1);
+    expect(midisOf(visual.phrase)).toEqual([69, 70, 72, 74, 69, 70, 73, 74]);
+    expect(accidentalsOf(visual.phrase)).toEqual([[73, '#']]);
+  });
+
+  it('paints what minor lowers, rings what major has there, and marks nothing they share', () => {
+    const { highlight, highlightSecondary, labels, labelText } = diagramOf('parallelMinor');
+    const natural = dMinor('natural');
+    expect(highlight).toEqual(natural.filter((midi) => !dMajor.includes(midi)));
+    expect(highlightSecondary).toEqual(dMajor.filter((midi) => !natural.includes(midi)));
+    expect(highlightSecondary).toEqual(highlight?.map((midi) => midi + 1));
+    expect(new Set(labels)).toEqual(new Set([...natural, ...dMajor]));
+    expect(labelText).toEqual({ 66: 'F♯', 70: 'B♭', 73: 'C♯' });
+    const listen = step('parallelMinor')?.listen;
+    expect(listen && midisOf(listen)).toEqual([...dMajor, ...natural]);
+  });
+
+  it('rings the one key each scale’s prose points at, and names every black key it marks', () => {
+    for (const [id, form, ringed] of [
+      ['naturalMinor', 'natural', 70],
+      ['harmonicMinor', 'harmonic', 73],
+    ] as const) {
+      const diagram = diagramOf(id);
+      expect(diagram.highlightSecondary, id).toEqual([ringed]);
+      const all = [...(diagram.highlight ?? []), ...(diagram.highlightSecondary ?? [])];
+      expect(
+        [...all].sort((a, b) => a - b),
+        id,
+      ).toEqual(dMinor(form));
+      expect(diagram.labels, id).toEqual(dMinor(form));
+      // Left to one spelling per diagram, B♭ and C♯ could not share a picture.
+      for (const midi of dMinor(form).filter(isBlackKey)) {
+        expect(diagram.labelText?.[midi], `${id} ${midi}`).toBe(midi === 70 ? 'B♭' : 'C♯');
+      }
+    }
+  });
+
+  it('plays each form twice for the ear, never the same one twice running', () => {
+    const s = step('whichMinor');
+    if (s?.kind !== 'quiz' || s.question.kind !== 'minorForm') {
+      throw new Error('expected an ear quiz on the minor scales');
+    }
+    expect(s.question.tonic).toBe(D);
+    // The step's own keyboard must not sound or show the answer.
+    expect(s.listen).toBeUndefined();
+    expect(s.visual).toBeUndefined();
+    const { question } = s;
+    const asked = Array.from({ length: s.rounds }, (_, round) => quizRoundAt(question, round));
+    // The e2e answers these in this order.
+    expect(asked.map((round) => round.correct)).toEqual([
+      'natural',
+      'harmonic',
+      'melodic',
+      'harmonic',
+      'natural',
+      'melodic',
+    ]);
+  });
+
+  it('hands off to Für Elise’s theme, whose right hand plays the raised seventh', () => {
+    expect(MINOR_KEYS.handoff).toEqual({
+      trackId: 'fur-elise',
+      mode: 'training-right',
+      speed: 0.6,
+      loopBeats: [3, 27],
+    });
+    expect(handoffTitle('fur-elise')).toBe('Für Elise');
+    const take = handoffTake('fur-elise');
+    if (!take) throw new Error('expected Für Elise');
+    const map = createTakeTempoMap(take.tempo);
+    const right = take.notes
+      .filter((note) => noteHand(note) === 'right')
+      .map((note) => ({ midi: note.midi, beat: map.beatAtMs(note.startMs) }));
+    const during = (from: number, to: number) =>
+      right.filter(({ beat }) => beat > from - 0.01 && beat < to - 0.01).map(({ midi }) => midi);
+    // The loop opens on the theme's downbeat and closes on the pickup, E D♯,
+    // that leads back to it.
+    expect(during(3, 6)).toEqual([76, 75, 76, 71, 74, 72]);
+    expect(during(26, 27)).toEqual([76, 75]);
+    // The outro: "The G sharp in the fourth bar" — beats 9 to 12, in eighths.
+    expect(during(9, 12)).toContain(68);
+    expect(during(3, 9)).not.toContain(68);
+    // Every note of it is on the letter rows from middle C.
+    for (const midi of during(3, 27)) {
+      expect(midi).toBeGreaterThanOrEqual(60);
+      expect(midi).toBeLessThanOrEqual(77);
+    }
   });
 });

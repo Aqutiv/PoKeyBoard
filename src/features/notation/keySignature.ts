@@ -140,6 +140,15 @@ export function majorTonicPitchClass(fifths: number): number {
   return (((normalizeFifths(fifths) * 7) % 12) + 12) % 12;
 }
 
+/**
+ * The pitch class of the minor key under the same signature — its relative
+ * minor's home note. It is the major scale's sixth degree, nine half steps up
+ * from the major's home, or three down.
+ */
+export function minorTonicPitchClass(fifths: number): number {
+  return (majorTonicPitchClass(fifths) + 9) % 12;
+}
+
 /** Every key, from seven flats to seven sharps — the order a chooser offers them. */
 export const ALL_FIFTHS: readonly number[] = [-7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7];
 

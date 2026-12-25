@@ -1,3 +1,4 @@
+import type { NoteStaff } from '@/domain/takeTypes';
 import type { LibraryTrackDef, TrackEvent } from '../trackBuilder';
 
 /**
@@ -8,12 +9,24 @@ import type { LibraryTrackDef, TrackEvent } from '../trackBuilder';
  * quarter at the stored bpm, so bpm 70 yields a ~429 ms eighth — poco moto.
  * Left hand sits one octave above the urtext's deepest bass (lowest ≈ A2)
  * to hug the app's default visible range.
+ *
+ * Every note names its hand's staff. The left hand reaches C4 in the B
+ * episodes, where a split at middle C would hand it to the right — and the
+ * Minor Keys chapter opens this piece in right-hand Training, which would then
+ * wait for the accompaniment's note.
  */
 
 const events: TrackEvent[] = [];
 
-function n(beat: number, note: string, dur: number, vel: number): void {
-  events.push([beat, note, dur, vel]);
+/** A note of the melody, unless `staff` says it is the left hand's. */
+function n(
+  beat: number,
+  note: string,
+  dur: number,
+  vel: number,
+  staff: NoteStaff = 'treble',
+): void {
+  events.push([beat, note, dur, vel, staff]);
 }
 
 /** The two-sixteenth pickup (E5 D#5) into a theme bar starting at `at`. */
@@ -37,9 +50,9 @@ function runBar(at: number): void {
 
 /** Left-hand arpeggio, let ring under the bar (fingers hold, as pedal would). */
 function lhArp(at: number, notes: [string, string, string]): void {
-  n(at, notes[0], 2.5, 0.5);
-  n(at + 0.5, notes[1], 2, 0.46);
-  n(at + 1, notes[2], 1.5, 0.44);
+  n(at, notes[0], 2.5, 0.5, 'bass');
+  n(at + 0.5, notes[1], 2, 0.46, 'bass');
+  n(at + 1, notes[2], 1.5, 0.44, 'bass');
 }
 
 /** A-minor bar: A4 answer plus the rising C4–E4–A4 sixteenths. */
@@ -91,9 +104,9 @@ function aStatement(at: number, tail: 'repeat' | 'episode' | 'end'): number {
 
   const last = at + 21;
   if (tail === 'end') {
-    n(last, 'A2', 3, 0.5);
-    n(last + 0.5, 'E3', 2.5, 0.46);
-    n(last + 1, 'A3', 2, 0.44);
+    n(last, 'A2', 3, 0.5, 'bass');
+    n(last + 0.5, 'E3', 2.5, 0.46, 'bass');
+    n(last + 1, 'A3', 2, 0.44, 'bass');
     n(last, 'A4', 2, 0.62);
   } else {
     lhArp(last, ['A2', 'E3', 'A3']);

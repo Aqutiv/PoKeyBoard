@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { PitchClass } from '@/features/learn/exerciseSpec';
-import type { QuizStep } from '@/features/learn/types';
+import type { LearnPhrase, QuizStep } from '@/features/learn/types';
 import { phraseToNotes } from '@/features/learn/phrase';
 import { QUIZ_BASE_MIDI, quizPitchClassAt, useQuiz } from '@/features/learn/useQuiz';
 
@@ -278,5 +278,74 @@ describe('useQuiz: major or minor, by ear', () => {
       act(() => result.current.answer(result.current.correct));
     }
     expect(result.current.satisfied).toBe(true);
+  });
+});
+
+describe('useQuiz: a minor scale, by ear', () => {
+  const SCALES: QuizStep = {
+    id: 'whichMinor',
+    kind: 'quiz',
+    rounds: 3,
+    // Stride two over three: natural, melodic, harmonic.
+    question: { kind: 'minorForm', tonic: 2, forms: ['natural', 'harmonic', 'melodic'] },
+  };
+  const heardMidis = (phrase: LearnPhrase | null) =>
+    phraseToNotes(phrase!).map((note) => note.midi);
+
+  it('offers the three forms in the order they are taught, and draws nothing', () => {
+    const { result } = renderHook(() => useQuiz(SCALES));
+    expect(result.current.kind).toBe('minorForm');
+    expect(result.current.choices).toEqual(['natural', 'harmonic', 'melodic']);
+    expect(result.current.phrase).toBeNull();
+  });
+
+  it('plays each round’s own form, up one octave from the home note above middle C', () => {
+    const { result } = renderHook(() => useQuiz(SCALES));
+    const heard = [];
+    for (let round = 0; round < 3; round += 1) {
+      heard.push([result.current.correct, heardMidis(result.current.hear)]);
+      act(() => result.current.markHeard());
+      act(() => result.current.answer(result.current.correct));
+    }
+    expect(heard).toEqual([
+      ['natural', [62, 64, 65, 67, 69, 70, 72, 74]],
+      ['melodic', [62, 64, 65, 67, 69, 71, 73, 74]],
+      ['harmonic', [62, 64, 65, 67, 69, 70, 73, 74]],
+    ]);
+    expect(result.current.satisfied).toBe(true);
+  });
+
+  it('plays its notes one at a time, evenly, for one bar', () => {
+    const { result } = renderHook(() => useQuiz(SCALES));
+    const notes = phraseToNotes(result.current.hear!);
+    expect(notes.map((note) => note.startMs)).toEqual([0, 500, 1000, 1500, 2000, 2500, 3000, 3500]);
+    expect(new Set(notes.map((note) => note.durationMs))).toEqual(new Set([500]));
+  });
+
+  it('keeps the scale the same object for as long as the round lasts', () => {
+    const { result, rerender } = renderHook(() => useQuiz(SCALES));
+    const first = result.current.hear;
+    rerender();
+    expect(result.current.hear).toBe(first);
+  });
+
+  it('takes no answer until the scale has been heard, and corrects a wrong one', () => {
+    const { result } = renderHook(() => useQuiz(SCALES));
+    act(() => result.current.answer('natural'));
+    expect(result.current.done).toBe(0);
+    act(() => result.current.markHeard());
+    act(() => result.current.answer('harmonic'));
+    expect(result.current.wrong).toBe('harmonic');
+    expect(result.current.correct).toBe('natural');
+    act(() => result.current.answer('natural'));
+    expect(result.current.done).toBe(1);
+    expect(result.current.needsHearing).toBe(true);
+  });
+
+  it('asks nothing of a quiz with no forms', () => {
+    const empty: QuizStep = { ...SCALES, question: { kind: 'minorForm', tonic: 2, forms: [] } };
+    const { result } = renderHook(() => useQuiz(empty));
+    expect(result.current.hear).toBeNull();
+    expect(result.current.needsHearing).toBe(false);
   });
 });

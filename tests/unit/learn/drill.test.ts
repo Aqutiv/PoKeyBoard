@@ -1,7 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { audioEngine } from '@/audio/AudioEngine';
-import { drillRoundAt } from '@/features/learn/drill';
+import { drillRoundAt, MAJOR_SCALE_STEPS, MINOR_SCALE_STEPS } from '@/features/learn/drill';
 import { phraseToNotes } from '@/features/learn/phrase';
 import type { ExerciseSpec, PitchClass } from '@/features/learn/exerciseSpec';
 import type { DrillPool, DrillStep } from '@/features/learn/types';
@@ -318,5 +318,47 @@ describe('drillRoundAt: key home notes', () => {
 
   it('asks nothing of an empty pool', () => {
     expect(drillRoundAt({ kind: 'keyTonic', signatures: [] }, 0)).toBeNull();
+  });
+});
+
+describe('drillRoundAt: relative minors', () => {
+  // C, A and E♭ major: A minor, F♯ minor and C minor.
+  const pool: DrillPool = { kind: 'relativeMinor', keys: [0, 3, -3] };
+
+  it('asks for the home note of the key’s relative minor, in any octave', () => {
+    // Stride two over three: C, E♭, A.
+    expect([0, 1, 2].map((round) => drillRoundAt(pool, round)?.spec)).toEqual([
+      { kind: 'pitchClass', pitchClass: 9 },
+      { kind: 'pitchClass', pitchClass: 0 },
+      { kind: 'pitchClass', pitchClass: 6 },
+    ]);
+  });
+
+  it('names the major key for the prompt and never the answer', () => {
+    const round = drillRoundAt(pool, 1);
+    expect(round?.kind).toBe('relativeMinor');
+    expect(round?.key).toBe(-3);
+    expect(round?.label).toBe('');
+    expect(round?.phrase).toBeUndefined();
+  });
+
+  it('asks nothing of an empty pool', () => {
+    expect(drillRoundAt({ kind: 'relativeMinor', keys: [] }, 0)).toBeNull();
+  });
+});
+
+describe('MINOR_SCALE_STEPS', () => {
+  it('gives the three forms one lower half and their own sixth and seventh', () => {
+    const { natural, harmonic, melodic } = MINOR_SCALE_STEPS;
+    for (const form of [harmonic, melodic]) expect(form.slice(0, 5)).toEqual(natural.slice(0, 5));
+    expect(natural.slice(5)).toEqual([8, 10]);
+    // The seventh raised, then the sixth with it.
+    expect(harmonic.slice(5)).toEqual([8, 11]);
+    expect(melodic.slice(5)).toEqual([9, 11]);
+  });
+
+  it('makes natural minor the major scale from its sixth degree', () => {
+    const fromSixth = MAJOR_SCALE_STEPS.map((offset) => (offset - 9 + 12) % 12);
+    expect([...fromSixth].sort((a, b) => a - b)).toEqual(MINOR_SCALE_STEPS.natural);
   });
 });

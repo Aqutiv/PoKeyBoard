@@ -111,7 +111,13 @@ export const LEARN_CHAPTERS: readonly LearnChapterMeta[] = [
     part: 'gettingSerious',
     load: () => import('./chapters/scalesBeyondC').then((m) => m.SCALES_BEYOND_C),
   },
-  { id: 'minorKeys', level: 'intermediate', order: 4, part: 'harmonyBuildingBlocks', load: null },
+  {
+    id: 'minorKeys',
+    level: 'intermediate',
+    order: 4,
+    part: 'harmonyBuildingBlocks',
+    load: () => import('./chapters/minorKeys').then((m) => m.MINOR_KEYS),
+  },
   { id: 'intervals', level: 'intermediate', order: 5, part: 'harmonyBuildingBlocks', load: null },
   { id: 'inversions', level: 'intermediate', order: 6, part: 'harmonyBuildingBlocks', load: null },
   {
