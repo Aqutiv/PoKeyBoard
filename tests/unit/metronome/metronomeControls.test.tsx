@@ -4,6 +4,7 @@ import { createEmptyTake } from '@/domain/noteEvents';
 import type { NoteEvent, TempoSettings } from '@/domain/takeTypes';
 import { MetronomeControls } from '@/features/metronome/MetronomeControls';
 import { transportController } from '@/features/transport/transportController';
+import type { TransportState } from '@/features/transport/transportMachine';
 import { en } from '@/i18n/en';
 import { I18nContext } from '@/i18n/i18nContext';
 import { useTakeStore } from '@/state/useTakeStore';
@@ -166,6 +167,55 @@ describe('MetronomeControls tempo editing', () => {
     typeBpm('132');
     expect(useTakeStore.getState().take.tempo).toMatchObject({ bpm: 132 });
     expect(useTakeStore.getState().take.tempo.changes).toBeUndefined();
+  });
+});
+
+describe('MetronomeControls while the transport moves', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  /** The take's bar 3 falls at 6040 ms, and the change that opens it is stored 2 ms past. */
+  const BAR_3_MS = 6040;
+  function movingAt(playheadMs: number, state: TransportState, countingIn = false): void {
+    fourFourTake({
+      bpm: 480_000 / BAR_3_MS,
+      changes: [{ atMs: BAR_3_MS + 2, bpm: 140 }],
+    });
+    vi.spyOn(transportController, 'getState').mockReturnValue(state);
+    vi.spyOn(transportController, 'isCountingIn').mockReturnValue(countingIn);
+    vi.spyOn(transportController, 'getPlayheadMs').mockReturnValue(playheadMs);
+    renderControls();
+  }
+
+  // Held where the music will start, short of the change, which the readout's
+  // tenth of a second (6000) is further short of.
+  it.each([
+    ['a Keep-time run', 'playing', true],
+    ['a recording', 'countIn', false],
+  ] as const)('shows the tempo %s is counted in at', (_, state, countingIn) => {
+    movingAt(BAR_3_MS, state, countingIn);
+    expect(bpmField().value).toBe('140');
+  });
+
+  it.each([0, 1, 5, 9])('keeps to that tempo as the music sets off, %s ms in', (ms) => {
+    movingAt(BAR_3_MS + ms, 'playing');
+    expect(bpmField().value).toBe('140');
+  });
+
+  it.each(['recording', 'playing'] as const)(
+    'keeps to it in the lead-in, the clock not yet where the music starts, %s',
+    (state) => {
+      vi.spyOn(transportController, 'getPassStartMs').mockReturnValue(BAR_3_MS);
+      movingAt(BAR_3_MS - 60, state);
+      expect(bpmField().value).toBe('140');
+    },
+  );
+
+  it('shows the tempo before until the change comes', () => {
+    movingAt(BAR_3_MS - 60, 'playing');
+    expect(bpmField().value).toBe('79');
   });
 });
 

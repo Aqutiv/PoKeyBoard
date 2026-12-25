@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   barLineNearMs,
   barStartsBetween,
+  beatStartedOn,
   countInMsAt,
   createBeatTempoMap,
   createQuarterTempoMap,
   createTakeTempoMap,
   openingBeatMsAt,
+  openingBpmAt,
   tempoChangesFrom,
   withTempoAt,
 } from '@/domain/tempoMap';
@@ -315,6 +317,46 @@ describe('openingBeatMsAt', () => {
     expect(openingBeatMsAt(map, FOUR_FOUR, 0)).toBe(500);
     expect(openingBeatMsAt(map, FOUR_FOUR, 1)).toBe(1000);
   });
+
+  it('is a beat of the tempo openingBpmAt gives', () => {
+    const map = createTakeTempoMap(storedTempo(120, FOUR_FOUR, MARK_ON_EVERY_BAR));
+    for (const [beat, bpm] of MARK_ON_EVERY_BAR) {
+      const start = Math.round(map.msAtBeat(beat));
+      expect(openingBpmAt(map, FOUR_FOUR, start)).toBe(bpm);
+      expect(openingBeatMsAt(map, FOUR_FOUR, start)).toBeCloseTo(60_000 / bpm, 9);
+    }
+  });
+});
+
+describe('beatStartedOn', () => {
+  it('takes a start for the beat it was rounded from, up or down', () => {
+    // A beat is 461.54 ms: beat 1 is rounded up to 462, and beat 2 down to 923.
+    const map = createTakeTempoMap({ bpm: 130, timeSignature: FOUR_FOUR });
+    for (let beat = 0; beat < 400; beat += 1) {
+      expect(beatStartedOn(map, FOUR_FOUR, Math.round(map.msAtBeat(beat)))).toBe(beat);
+    }
+  });
+
+  it('takes a start on a change stored a hair past its beat for that beat', () => {
+    const map = createTakeTempoMap({
+      bpm: 20,
+      timeSignature: FOUR_FOUR,
+      changes: [{ atMs: 12_003, bpm: 130 }],
+    });
+    expect(map.msAtBeat(4)).toBe(12_000);
+    expect(beatStartedOn(map, FOUR_FOUR, 12_003)).toBe(4);
+  });
+
+  it.each([FOUR_FOUR, SIX_EIGHT, { numerator: 2, denominator: 2 }])(
+    'finds none a 64th either side of a beat, in $numerator/$denominator',
+    (timeSignature) => {
+      const map = createTakeTempoMap({ bpm: 120, timeSignature });
+      const sixtyFourth = timeSignature.denominator / 64;
+      for (const beat of [3 - sixtyFourth, 3 + sixtyFourth, 3.5]) {
+        expect(beatStartedOn(map, timeSignature, map.msAtBeat(beat))).toBeNull();
+      }
+    },
+  );
 });
 
 describe('withTempoAt', () => {
