@@ -303,6 +303,26 @@ export function openingBeatMsAt(map: TempoMap, timeSignature: TimeSignature, atM
   return segmentOpeningAt(map.segments, timeSignature, map.beatAtMs(atMs)).beatMs;
 }
 
+/** The tempo of that beat: the one to show for music that sets off from `atMs`, or is there. */
+export function openingBpmAt(map: TempoMap, timeSignature: TimeSignature, atMs: number): number {
+  return segmentOpeningAt(map.segments, timeSignature, map.beatAtMs(atMs)).bpm;
+}
+
+/**
+ * The beat that music setting off from `atMs` starts on, or null where it starts
+ * between two. A start is a whole millisecond and a beat seldom is, so one is on
+ * the other within the hair a tempo change is allowed, before it or after.
+ */
+export function beatStartedOn(
+  map: TempoMap,
+  timeSignature: TimeSignature,
+  atMs: number,
+): number | null {
+  const at = map.beatAtMs(atMs);
+  const beat = Math.round(at);
+  return Math.abs(at - beat) < barLineToleranceBeats(timeSignature) ? beat : null;
+}
+
 /**
  * How long a count-in lasts when it precedes `atMs`: whole bars of the beat it
  * clicks, `openingBeatMsAt`, so that its clicks end exactly where the music

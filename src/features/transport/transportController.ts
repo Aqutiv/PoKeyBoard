@@ -23,7 +23,7 @@ import {
   type PlaybackLoop,
   type TempoSettings,
 } from '@/domain/takeTypes';
-import { countInMsAt, createTakeTempoMap, openingBeatMsAt } from '@/domain/tempoMap';
+import { beatStartedOn, countInMsAt, createTakeTempoMap, openingBeatMsAt } from '@/domain/tempoMap';
 import {
   askedNotes,
   CHORD_WINDOW_MS,
@@ -93,28 +93,32 @@ interface PreRoll {
   readonly clicks: ClickGrid;
 }
 
-/** A click within this many beats of where one grid hands over to the next is on it. */
-const HANDOVER_TOLERANCE_BEATS = 1e-6;
+/** Float tolerance, in beats: a click this near where a grid ends, or this far past a beat. */
+const CLICK_EPSILON_BEATS = 1e-6;
+
+/** A grid taken up partway: its clicks from `from` on. */
+interface ClicksFrom {
+  readonly grid: ClickGrid;
+  readonly from: number;
+}
 
 /**
- * `first`'s clicks before `endAudioTime`, then `then`'s from there on, or none
- * without it: a count-in, and the take's own beat once the run it counts in
- * sets off. It lives here rather than beside the grids it joins, and reads
- * them lazily, click by click as the metronome asks: a test that stands in for
- * the metronome's module then needs nothing new of it, and its stand-in grids
- * are never read.
+ * `first`'s clicks before `endAudioTime`, then those of `then`, or none without
+ * it: a count-in, and the take's own beat once the run it counts in sets off.
+ * It lives here rather than beside the grids it joins, and reads them lazily,
+ * click by click as the metronome asks: a test that stands in for the
+ * metronome's module then needs nothing new of it, and its stand-in grids are
+ * never read.
  */
-function clicksUntil(first: ClickGrid, endAudioTime: number, then: ClickGrid | null): ClickGrid {
-  /** How many of `first`'s clicks come before the end, and which of `then`'s is the first after. */
-  const split = () => ({
-    count: Math.max(0, Math.ceil(first.indexAt(endAudioTime) - HANDOVER_TOLERANCE_BEATS)),
-    from: then ? Math.ceil(then.indexAt(endAudioTime) - HANDOVER_TOLERANCE_BEATS) : 0,
-  });
+function clicksUntil(first: ClickGrid, endAudioTime: number, then: ClicksFrom | null): ClickGrid {
+  /** How many of `first`'s clicks come before the end. */
+  const countOfFirst = () =>
+    Math.max(0, Math.ceil(first.indexAt(endAudioTime) - CLICK_EPSILON_BEATS));
   /** The grid click `index` is on, and which of its clicks it is; null for none. */
   const locate = (index: number): readonly [ClickGrid, number] | null => {
-    const { count, from } = split();
+    const count = countOfFirst();
     if (index < count) return [first, index];
-    return then ? [then, from + index - count] : null;
+    return then ? [then.grid, then.from + index - count] : null;
   };
   return {
     audioTimeAt: (index) => {
@@ -130,11 +134,26 @@ function clicksUntil(first: ClickGrid, endAudioTime: number, then: ClickGrid | n
       return at ? at[0].beatInBar(at[1]) : first.beatInBar(index);
     },
     indexAt: (audioTime) => {
-      if (!then || audioTime < endAudioTime) return first.indexAt(audioTime);
-      const { count, from } = split();
-      return count + then.indexAt(audioTime) - from;
+      if (!then) return first.indexAt(audioTime);
+      // The click the run starts on can fall a hair before it does, and is
+      // `then`'s from that moment: read as the last of `first`'s, it would be
+      // still to come, and so sound again.
+      const handover = Math.min(endAudioTime, then.grid.audioTimeAt(then.from));
+      if (audioTime < handover) return first.indexAt(audioTime);
+      return countOfFirst() + then.grid.indexAt(audioTime) - then.from;
     },
     numerator: first.numerator,
+  };
+}
+
+/** `grid`, the click for its `beat` heard at `heardAudioTime` rather than where the beat falls. */
+function clicksAfter(grid: ClickGrid, beat: number, heardAudioTime: number): ClickGrid {
+  return {
+    ...grid,
+    indexAt: (audioTime) => {
+      const index = grid.indexAt(audioTime);
+      return audioTime < heardAudioTime ? index : Math.max(beat + CLICK_EPSILON_BEATS, index);
+    },
   };
 }
 
@@ -521,7 +540,27 @@ export class TransportController {
    * the metronome on, the take's own beat from where the run sets off.
    */
   private preRollGrid({ clicks, anchorAudioTime }: PreRoll): ClickGrid {
-    return clicksUntil(clicks, anchorAudioTime, this.metronomeOn ? this.takeGrid() : null);
+    if (!this.metronomeOn) return clicksUntil(clicks, anchorAudioTime, null);
+    const { tempo } = useTakeStore.getState().take;
+    const map = createTakeTempoMap(tempo);
+    // The beat the run starts on, though the start be rounded a little past it,
+    // or the next one where it starts between two.
+    const from =
+      beatStartedOn(map, tempo.timeSignature, this.runFromMs) ??
+      Math.ceil(map.beatAtMs(this.runFromMs));
+    return clicksUntil(clicks, anchorAudioTime, { grid: this.takeGrid(), from });
+  }
+
+  /**
+   * The take's own beat as a recording sets off, its count-in's last click on
+   * that very moment. Where the recording starts on a beat, that click is the
+   * beat's, which can fall a hair later and must not click again.
+   */
+  private countedInGrid(): ClickGrid {
+    const { tempo } = useTakeStore.getState().take;
+    const grid = this.takeGrid();
+    const beat = beatStartedOn(createTakeTempoMap(tempo), tempo.timeSignature, this.recordStartMs);
+    return beat === null ? grid : clicksAfter(grid, beat, this.recordAnchorAudioTime);
   }
 
   /** Re-apply tempo/volume changes while running. */
@@ -629,7 +668,7 @@ export class TransportController {
       if (this.state !== 'countIn') return; // stopped during count-in
       // Without the metronome, the count-in's last click, due on the anchor
       // itself, still sounds.
-      if (this.metronomeOn) this.metronome.setGrid(this.takeGrid());
+      if (this.metronomeOn) this.metronome.setGrid(this.countedInGrid());
       else this.metronome.finish();
       this.beginCapture();
       this.send('COUNT_IN_DONE');

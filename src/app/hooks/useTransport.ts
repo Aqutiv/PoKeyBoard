@@ -27,8 +27,7 @@ export function useMetronomeOn(): boolean {
 const PLAYHEAD_TICK_MS = 100;
 
 /** Quantized so the snapshot is stable between ticks (uSES contract). */
-const getPlayheadSnapshot = () =>
-  Math.round(transportController.getPlayheadMs() / PLAYHEAD_TICK_MS) * PLAYHEAD_TICK_MS;
+const quantized = (ms: number) => Math.round(ms / PLAYHEAD_TICK_MS) * PLAYHEAD_TICK_MS;
 
 /**
  * The playhead for text readouts and sliders, read on the frame clock and
@@ -48,8 +47,11 @@ const identity = (ms: number) => ms;
  * the start, or the tempo it falls in, is not rendered ten times a second for
  * a value it does not show. `select` should be stable (useCallback) and return
  * a primitive.
+ *
+ * `exactMs` is the playhead unrounded, for what turns on the very millisecond,
+ * as a tempo does: it changes on every frame, so return only what it tells you.
  */
-export function usePlayhead<T>(select: (playheadMs: number) => T): T {
+export function usePlayhead<T>(select: (playheadMs: number, exactMs: number) => T): T {
   const state = useTransportState();
   const moving = state === 'playing' || state === 'recording' || state === 'countIn';
 
@@ -65,5 +67,8 @@ export function usePlayhead<T>(select: (playheadMs: number) => T): T {
     [moving],
   );
 
-  return useSyncExternalStore(subscribePlayhead, () => select(getPlayheadSnapshot()));
+  return useSyncExternalStore(subscribePlayhead, () => {
+    const exactMs = transportController.getPlayheadMs();
+    return select(quantized(exactMs), exactMs);
+  });
 }

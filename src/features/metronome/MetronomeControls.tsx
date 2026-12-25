@@ -11,7 +11,7 @@ import { transportController } from '@/features/transport/transportController';
 import { useSettingsStore } from '@/state/useSettingsStore';
 import { useTakeStore } from '@/state/useTakeStore';
 import { MAX_TEMPO_BPM, MIN_TEMPO_BPM, type CountInBars } from '@/domain/takeTypes';
-import { barLineNearMs, createTakeTempoMap, withTempoAt } from '@/domain/tempoMap';
+import { barLineNearMs, createTakeTempoMap, openingBpmAt, withTempoAt } from '@/domain/tempoMap';
 import './metronome.css';
 
 const TIME_SIGNATURES: readonly string[] = ['2/2', '2/4', '3/4', '3/8', '4/4', '6/8'];
@@ -89,10 +89,18 @@ export function MetronomeControls({ compact = false }: MetronomeControlsProps) {
   // Stopped, the playhead moves only when sought; moving, all the field shows
   // is the tempo it is in, which changes far less often than ten times a second.
   const playheadMs = usePlayhead(useCallback((ms: number) => (stopped ? ms : 0), [stopped]));
+  // Read as a count-in reads it, from where the playhead really is: held at the
+  // start of a bar a new tempo opens, it can be a hair before the change, and
+  // rounded to the readout's tenth, well before it. Nor from before the music
+  // starts, where the clock runs for the moment every start leads in by.
   const movingBpm = usePlayhead(
     useCallback(
-      (ms: number) => (stopped ? 0 : Math.round(tempoMap.bpmAt(ms))),
-      [stopped, tempoMap],
+      (_: number, exactMs: number) => {
+        if (stopped) return 0;
+        const atMs = Math.max(exactMs, transportController.getPassStartMs());
+        return Math.round(openingBpmAt(tempoMap, tempo.timeSignature, atMs));
+      },
+      [stopped, tempoMap, tempo.timeSignature],
     ),
   );
   const barLineMs = stopped ? barLineNearMs(tempoMap, tempo.timeSignature, playheadMs) : 0;

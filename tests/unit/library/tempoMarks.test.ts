@@ -5,7 +5,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { extractMusicXmlText } from '@/domain/mxlContainer';
 import { musicXmlToTake } from '@/domain/musicXmlImport';
 import type { TempoMap } from '@/domain/tempoMap';
-import { createBeatTempoMap, createTakeTempoMap, openingBeatMsAt } from '@/domain/tempoMap';
+import {
+  beatStartedOn,
+  createBeatTempoMap,
+  createTakeTempoMap,
+  openingBeatMsAt,
+} from '@/domain/tempoMap';
 import type { Take } from '@/domain/takeTypes';
 import { LIBRARY_TRACKS } from '@/features/library/catalog';
 import { CLASSIC_SCORES } from '@/features/library/classicsManifest';
@@ -51,7 +56,8 @@ function misreadBars(take: Take, source: TempoMap): string[] {
 
 /**
  * Beats a take is counted in to at another tempo than its source writes there,
- * from the whole millisecond a loop marked on the beat starts at.
+ * or that a run then starts beside rather than on, from the whole millisecond a
+ * loop marked on the beat starts at.
  */
 function miscountedBeats(take: Take, source: TempoMap): string[] {
   const { timeSignature } = take.tempo;
@@ -60,11 +66,13 @@ function miscountedBeats(take: Take, source: TempoMap): string[] {
   const wrong: string[] = [];
   for (let beat = 0; map.msAtBeat(beat) <= take.durationMs; beat += 1) {
     const written = writtenAt(source, (beat * 4) / denominator) ?? 0;
-    const counted = openingBeatMsAt(map, timeSignature, Math.round(map.msAtBeat(beat)));
-    if (Math.abs(counted - beatDurationMs(written, timeSignature)) < 1e-6) continue;
+    const startMs = Math.round(map.msAtBeat(beat));
+    const counted = openingBeatMsAt(map, timeSignature, startMs);
+    const onBeat = beatStartedOn(map, timeSignature, startMs) === beat;
+    if (onBeat && Math.abs(counted - beatDurationMs(written, timeSignature)) < 1e-6) continue;
     wrong.push(
       `bar ${Math.floor(beat / numerator) + 1}, beat ${(beat % numerator) + 1}: ` +
-        `written ${written}, a beat of ${counted} ms`,
+        `written ${written}, a beat of ${counted} ms${onBeat ? '' : ', started off the beat'}`,
     );
   }
   return wrong;
