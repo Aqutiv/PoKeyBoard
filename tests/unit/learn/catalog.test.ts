@@ -893,9 +893,6 @@ function sharedChapterChecks(chapter: LearnChapter): void {
         const gap = (moments[i]?.beat ?? 0) - (moments[i - 1]?.beat ?? 0);
         expect(gap, `${step.id}[${i}]`).toBeGreaterThanOrEqual(2 * tolerance);
       }
-      for (const checkpoint of step.spec.checkpoints ?? [0]) {
-        expect((moments[checkpoint]?.beat ?? -1) % BAR_BEATS, `${step.id}@${checkpoint}`).toBe(0);
-      }
     }
   });
 
@@ -1158,14 +1155,12 @@ describe('chapter seven', () => {
     }
   });
 
-  it('grades the two phrases apart, then the whole line without a checkpoint', () => {
+  it('grades the two phrases apart, then the whole line in one', () => {
     const lines = exercises.map((step) => (step.spec.kind === 'playAlong' ? step.spec : null));
     const [, question, answer, whole] = lines;
     expect(question && momentsOf(question.phrase)).toHaveLength(14);
     expect(answer && momentsOf(answer.phrase)).toHaveLength(14);
     expect(whole && momentsOf(whole.phrase)).toHaveLength(28);
-    // The join between the phrases is the thing the last step tests.
-    expect(whole?.checkpoints).toBeUndefined();
   });
 
   it('hands off to the same melody it teaches, in right-hand Training', () => {
@@ -1497,12 +1492,6 @@ describe('chapter ten', () => {
         `bar ${bar + 1}`,
       ).toEqual([1]);
     }
-  });
-
-  it('sends a slip back two bars, not eight', () => {
-    const spec = lineOf('playThePiece');
-    const moments = momentsOf(spec.phrase);
-    expect(spec.checkpoints?.map((index) => moments[index]?.beat)).toEqual([0, 8, 16, 24]);
   });
 
   it('lets the blurred demo ring into the next chord, and the clean one not', () => {

@@ -1,7 +1,6 @@
 import type { NoteStaff } from '@/domain/takeTypes';
 import type { TrackEvent } from '@/features/library/trackBuilder';
 import type { ExerciseSpec, Togetherness } from '../exerciseSpec';
-import { momentsOf } from '../phrase';
 import type { LearnChapter, LearnPhrase, LearnVisual } from '../types';
 
 /**
@@ -146,12 +145,6 @@ function piece(barCount: number): LearnPhrase {
 const OPENING = piece(2);
 const PIECE = piece(8);
 
-/** Moment indices where bars 1, 3, 5 and 7 begin: a slip costs two bars, not eight. */
-const EVERY_TWO_BARS = momentsOf(PIECE)
-  .map((moment, index) => ({ beat: moment.beat, index }))
-  .filter(({ beat }) => beat % 8 === 0)
-  .map(({ index }) => index);
-
 function staff(line: LearnPhrase, staves: 'treble' | 'bass' | 'grand'): LearnVisual {
   return { kind: 'staff', staves, phrase: line };
 }
@@ -253,7 +246,7 @@ export const CHORDS_PEDAL_AND_HANDS: LearnChapter = {
       wide: true,
       visual: staff(PIECE, 'grand'),
       listen: PIECE,
-      spec: { kind: 'playAlong', phrase: PIECE, checkpoints: EVERY_TWO_BARS },
+      spec: { kind: 'playAlong', phrase: PIECE },
     },
     {
       id: 'chapterComplete',

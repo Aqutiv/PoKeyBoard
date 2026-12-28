@@ -36,7 +36,7 @@ export const firstMelodyEn: ChapterProse = {
     heading: 'Find the notes first',
     body: [
       'No clock this time. Play the first phrase note by note, as slowly as you like. Each note lights up on the staff as you play it.',
-      'A wrong note takes you back to the start of the phrase, so the lit notes always show how far a clean run has got.',
+      'A wrong note turns its key red and your place is kept, so the lit notes always show how far you have got.',
     ],
     prompt: 'Play the first phrase in order, at your own speed.',
   },
@@ -80,7 +80,7 @@ export const firstMelodyEn: ChapterProse = {
     heading: 'Play the whole melody',
     body: [
       'All eight bars in time, without stopping. Come in on a bar line and keep counting through the join.',
-      'A slip starts the attempt again from the top, so if one phrase keeps tripping you, go back and play that step a few more times. There is no hurry.',
+      'If a note slips, keep going: the click does not wait, and the run is judged at the end. If one phrase keeps tripping you, go back and play that step a few more times. There is no hurry.',
     ],
     prompt: 'Play all eight bars in time with the click.',
   },

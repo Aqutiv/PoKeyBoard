@@ -18,7 +18,7 @@ export const musicalAlphabetEn: ChapterProse = {
     heading: 'Walk up from C',
     body: [
       'Start on a C and play every white key upwards, one at a time, until you reach the next C.',
-      'Skip nothing and go in order — if you land on a wrong one, the count starts again from C.',
+      'Skip nothing and go in order. If you land on a wrong one, your place is kept: find the right one and carry on.',
     ],
     prompt: 'Play the white keys in order from one C to the next.',
   },

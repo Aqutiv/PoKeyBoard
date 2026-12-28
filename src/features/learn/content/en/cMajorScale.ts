@@ -79,7 +79,7 @@ export const cMajorScaleEn: ChapterProse = {
   scaleDown: {
     heading: 'Play it down',
     body: [
-      'The scale from the top C back to middle C. A note played the wrong way — up instead of down — starts the line over, so keep heading for home.',
+      'The scale from the top C back to middle C. A note played the wrong way — up instead of down — does not count, so keep heading for home.',
     ],
     prompt: 'Play the C major scale down, from the top C to middle C.',
   },

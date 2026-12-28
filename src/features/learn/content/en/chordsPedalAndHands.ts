@@ -54,7 +54,7 @@ export const chordsPedalAndHandsEn: ChapterProse = {
     heading: 'Pedal the progression',
     body: [
       'The four chords again, now with a pedal change after each: chord, lift, press. Your fingers can let go once the pedal is holding the chord.',
-      'Playing the next chord without changing the pedal starts the progression over — that is the blur, and the step will not let it pass.',
+      'Playing the next chord without changing the pedal does not count — that is the blur, and the step waits until the pedal has changed.',
     ],
     prompt: 'Play the four chords, changing the pedal after each one.',
   },
@@ -88,7 +88,7 @@ export const chordsPedalAndHandsEn: ChapterProse = {
     heading: 'Play it, hands together',
     body: [
       'The whole piece: eight bars, left hand under right. It waits for you — each column counts once all its notes are down, in any order — so play it as slowly as you need.',
-      'It needs about two octaves of keys. On a phone, turn it sideways; the computer keyboard cannot reach both hands at once, so use the keys on screen, a MIDI keyboard, or the mouse one note at a time. A slip takes you back two bars, not eight.',
+      'It needs about two octaves of keys. On a phone, turn it sideways; the computer keyboard cannot reach both hands at once, so use the keys on screen, a MIDI keyboard, or the mouse one note at a time. A slip keeps your place.',
     ],
     prompt: 'Play the piece with both hands, one column at a time.',
   },

@@ -3,11 +3,13 @@ import {
   dueNoteId,
   initExercise,
   isOctavePinned,
+  missedNoteIds,
   needsRangeShift,
   progressOf,
   reduceExercise,
   struckNoteIds,
   targetMidisFor,
+  timedResult,
   type ExerciseState,
 } from '@/features/learn/exerciseMatcher';
 import { goalTotal, type ExerciseSpec } from '@/features/learn/exerciseSpec';
@@ -426,25 +428,33 @@ describe('sequence', () => {
     expect(progress(scaleUp, walk(C4, [0, 2, 4, 5, 7, 9, 11, 0]))).toBe('7/8');
   });
 
-  it('clears the run on a wrong note', () => {
+  it('keeps its place on a wrong note, and goes on from there', () => {
+    const slip: Beat[] = [
+      ['on', C4],
+      ['on', 62],
+      ['on', 65], // F, where E was expected
+    ];
+    expect(progress(scaleUp, slip)).toBe('2/8');
+    expect(run(scaleUp, slip).wrongMidi).toBe(65);
+    expect(progress(scaleUp, [...slip, ['on', 64]])).toBe('3/8');
+    // Not even its own first note sends a line back once it is under way.
     expect(
       progress(scaleUp, [
         ['on', C4],
         ['on', 62],
-        ['on', 65], // F, where E was expected
+        ['on', C5],
       ]),
-    ).toBe('0/8');
+    ).toBe('2/8');
   });
 
-  it('restarts at one when the wrong note could begin a fresh run', () => {
-    // A slip should cost an attempt, not the whole line.
-    expect(
-      progress(scaleUp, [
-        ['on', C4],
-        ['on', 62],
-        ['on', C5], // a C: wrong here, but a legal opening
-      ]),
-    ).toBe('1/8');
+  it('lets the start move to another octave until the second note is in', () => {
+    // Begun too high to finish: the first note lower down begins it again.
+    const moved = run(scaleUp, [
+      ['on', C5],
+      ['on', C4],
+    ]);
+    expect(moved.run).toEqual([C4]);
+    expect(moved).toMatchObject({ wrongMidi: null, slips: 0 });
   });
 
   it('ignores releases entirely', () => {
@@ -465,15 +475,13 @@ describe('sequence', () => {
       direction: 'down',
     };
     expect(progress(scaleDown, walk(C4, [12, 11, 9, 7, 5, 4, 2, 0]))).toBe('8/8 ok');
-    // A B *above* the opening C is the right letter going the wrong way, and a
-    // B cannot open this line either — so the run clears rather than stalling.
-    // Ignoring wrong notes instead would let someone mash their way through.
-    expect(
-      progress(scaleDown, [
-        ['on', C4],
-        ['on', 71],
-      ]),
-    ).toBe('0/8');
+    // A B *above* the opening C is the right letter going the wrong way.
+    const upward = run(scaleDown, [
+      ['on', C4],
+      ['on', 71],
+    ]);
+    expect(progressOf(scaleDown, upward).done).toBe(1);
+    expect(upward).toMatchObject({ wrongMidi: 71, wrongOctave: true });
   });
 
   it('ignores height when no direction is asked for', () => {
@@ -558,35 +566,31 @@ describe('rhythm', () => {
     expect(progress(PULSE, atBeats(C4, [0.2, 1.2, 2.2, 3.2]))).toBe('4/4 ok');
   });
 
-  it('drops the attempt on a note that is properly late, and takes the next bar', () => {
-    // 2.4 is 0.4 from the beat it was due on and 1.6 from the nearest bar
-    // line, so it neither continues the attempt nor begins one: the readout
-    // goes to nothing rather than back to one.
-    expect(progress(PULSE, atBeats(C4, [0, 1, 2.4]))).toBe('0/4');
-    // The point of resetting rather than failing: the next clean bar stands on
-    // its own, so a slip costs a bar and not the step.
+  it('does not count a note that is properly late, and takes the next bar', () => {
+    expect(progress(PULSE, atBeats(C4, [0, 1, 2.4]))).toBe('2/4');
+    expect(progress(PULSE, atBeats(C4, [0, 1, 2.4, 3]))).toBe('3/4');
+    // The next clean bar stands on its own, so a slip costs a bar and not the
+    // step.
     expect(progress(PULSE, atBeats(C4, [0, 1, 2.4, 4, 5, 6, 7]))).toBe('4/4 ok');
   });
 
   it('cannot be passed by mashing', () => {
-    // The reason a press that misses is *re-tested as a start* rather than
-    // ignored. Ignoring it would let a press land inside every window in order.
+    // Every beat has a press on it, and every press between them is a stray.
     const mash: number[] = [];
     for (let beat = 0; beat < 8; beat += 0.125) mash.push(beat);
-    expect(progress(PULSE, atBeats(C4, mash))).toBe('1/4');
+    expect(progress(PULSE, atBeats(C4, mash))).not.toContain('ok');
   });
 
-  it('counts an extra note between targets as a wrong attempt', () => {
-    // Only ordered matching can see this at all: graded independently, every
-    // one of these presses is on or near a beat.
-    expect(progress(PULSE, atBeats(C4, [0, 0.5, 1, 2, 3]))).toBe('0/4');
+  it('does not pass a bar with an extra note between the beats', () => {
+    // All four beats are played, and the fifth press still fails the bar.
+    expect(progress(PULSE, atBeats(C4, [0, 0.5, 1, 2, 3]))).toBe('4/4');
     expect(progress(PULSE, atBeats(C4, [0, 0.5, 1, 2, 3, 4, 5, 6, 7]))).toBe('4/4 ok');
   });
 
-  it('does not credit a press in a rest', () => {
-    // Ordered matching earning its keep: graded against the nearest target,
-    // a press at beat 1 would be credited to beat 2 and the hole would vanish.
-    expect(progress(WITH_REST, atBeats(C4, [0, 1, 2, 3]))).toBe('0/3');
+  it('does not pass a bar with a press in its rest', () => {
+    expect(progress(WITH_REST, atBeats(C4, [0, 1, 2, 3]))).toBe('3/3');
+    // On the only key it has, that is a stray and not a wrong key.
+    expect(run(WITH_REST, atBeats(C4, [0, 1])).wrongMidi).toBeNull();
     expect(progress(WITH_REST, atBeats(C4, [0, 2, 3]))).toBe('3/3 ok');
   });
 
@@ -605,19 +609,12 @@ describe('rhythm', () => {
     ).toBe('4/4 ok');
   });
 
-  it('treats the wrong key as a wrong attempt when a pitch is pinned', () => {
+  it('does not take another key for the one that is pinned', () => {
     // Not merely ignored: otherwise a two-finger user passes a one-pitch
     // rhythm by alternating hands.
-    expect(
-      progress(ON_C4, [
-        ['on', 60, 0, 0],
-        ['off', 60, 0, 0],
-        ['on', 62, 0, 1],
-        ['off', 62, 0, 1],
-        ['on', 60, 0, 2],
-        ['off', 60, 0, 2],
-      ]),
-    ).toBe('0/4');
+    const alternating = [60, 62, 60, 60].flatMap((midi, beat) => atBeats(midi, [beat]));
+    expect(progress(ON_C4, alternating)).toBe('3/4');
+    expect(run(ON_C4, alternating.slice(0, 4)).wrongMidi).toBe(62);
   });
 
   it('ignores releases', () => {
@@ -722,20 +719,18 @@ describe('playAlong', () => {
       expect(progress(UNTIMED, taps(E4, E4, F4, G4, G4, E4))).toBe('6/6 ok');
     });
 
-    it('drops back to the start on a wrong note, and re-tests it there', () => {
-      // D is nowhere in the line: back to nothing, and marked wrong.
+    it('keeps its place on a wrong note, and marks it', () => {
       const wrong = run(UNTIMED, taps(E4, E4, D4));
-      expect(progressOf(UNTIMED, wrong).done).toBe(0);
+      expect(progressOf(UNTIMED, wrong).done).toBe(2);
       expect(wrong.wrongMidi).toBe(D4);
-      // A slip onto E is the line's first note, so the line begins again there.
-      expect(progress(UNTIMED, taps(E4, E4, F4, E4))).toBe('1/6');
+      expect(progress(UNTIMED, taps(E4, E4, D4, F4))).toBe('3/6');
+      // The line's own first note is as wrong as any other once it is past.
+      expect(progress(UNTIMED, taps(E4, E4, F4, E4))).toBe('3/6');
     });
 
-    it('falls back to the latest checkpoint, not the start', () => {
-      const spec: ExerciseSpec = { kind: 'playAlong', phrase: TUNE, checkpoints: [0, 4] };
-      expect(progress(spec, taps(E4, E4, F4, G4, G4, D4))).toBe('4/6');
-      // A slip before the checkpoint still goes all the way back.
-      expect(progress(spec, taps(E4, E4, D4))).toBe('0/6');
+    it('keeps the half of a chord already struck through a wrong note', () => {
+      const spec: ExerciseSpec = { kind: 'playAlong', phrase: line([0, ['C4', 'E4'], 4]) };
+      expect(progress(spec, taps(C4, D4, E4))).toBe('1/1 ok');
     });
 
     it('clears the wrong mark on the next press', () => {
@@ -843,6 +838,23 @@ describe('playAlong', () => {
       ).toBe('2/2 ok');
     });
 
+    it('keeps its place on a wrong key, and wants the chord without it', () => {
+      const slipped: Beat[] = [
+        ['on', C4, 0],
+        ['on', D4, 10],
+        ['on', E4, 20],
+        ['on', G4, 30],
+      ];
+      expect(progress(TO_MINOR, slipped)).toBe('0/2');
+      expect(progress(TO_MINOR, [...slipped, ['off', D4, 600]])).toBe('1/2');
+      // Rolled one key at a time, the wrong one breaks the roll.
+      const roll = [C4, D4, E4, G4].flatMap((midi, i): Beat[] => [
+        ['on', midi, i * 50],
+        ['off', midi, i * 50 + 20],
+      ]);
+      expect(progress(TO_MINOR, roll)).toBe('0/2');
+    });
+
     it('lets a mouse roll a chord inside the onset window', () => {
       const roll: Beat[] = [C4, E4, G4].flatMap((midi, i): Beat[] => [
         ['on', midi, i * 100],
@@ -868,11 +880,23 @@ describe('playAlong', () => {
       expect(progress(TIMED, timedTaps(...shifted(8)))).toBe('6/6 ok');
     });
 
-    it('drops the attempt on the right note at the wrong time', () => {
-      // The F comes half a beat late: twice the tolerance.
-      const late = timedTaps([E4, 0], [E4, 1], [F4, 2.5]);
-      expect(progress(TIMED, late)).toBe('0/6');
-      expect(run(TIMED, late).wrongMidi).toBe(F4);
+    it('tells a late note from a wrong one', () => {
+      // The F comes 0.4 of a beat late: past the tolerance, still the F.
+      const late = run(TIMED, timedTaps([E4, 0], [E4, 1], [F4, 2.4], [G4, 3], [G4, 4], [E4, 6]));
+      expect(late.wrongMidi).toBeNull();
+      expect(timedResult(late)).toMatchObject({ total: 6, inTime: 5, late: 1, missed: 0 });
+      expect(late.satisfied).toBe(true);
+      expect(run(TIMED, timedTaps([E4, 0], [E4, 1], [D4, 2])).wrongMidi).toBe(D4);
+    });
+
+    it('goes on past a wrong note, and lights the notes by how they went', () => {
+      if (TIMED.kind !== 'playAlong') throw new Error('expected playAlong');
+      const state = run(TIMED, timedTaps([E4, 0], [D4, 1], [F4, 2], [G4, 3]));
+      expect(progressOf(TIMED, state).done).toBe(3);
+      expect([...struckNoteIds(TIMED, state)]).toEqual(['learn-n0-0', 'learn-n2-0', 'learn-n3-0']);
+      expect([...missedNoteIds(state)]).toEqual(['learn-n1-0']);
+      expect(dueNoteId(TIMED, state)).toBe('learn-n4-0');
+      expect(timedResult(state)).toBeNull();
     });
 
     it('does not call the right key at the wrong time a wrong octave', () => {
@@ -883,15 +907,11 @@ describe('playAlong', () => {
       expect(run(TIMED, timedTaps([E4 + 12, 0])).wrongOctave).toBe(true);
     });
 
-    it('drops the attempt on a wrong note on the beat', () => {
-      expect(progress(TIMED, timedTaps([E4, 0], [E4, 1], [D4, 2]))).toBe('0/6');
-    });
-
     it('does not begin before the first click has sounded', () => {
       // A press in the click's lead has a negative beat. Within tolerance of
       // beat 0 it would otherwise snap there and count against a silent beat.
       expect(progress(TIMED, timedTaps([E4, -0.1], ...TUNE_BEATS.slice(1)))).toBe('0/6');
-      expect(run(TIMED, timedTaps([E4, -0.1])).wrongMidi).toBe(E4);
+      expect(run(TIMED, timedTaps([E4, -0.1]))).toMatchObject({ wrongMidi: null, offBeat: true });
     });
 
     it('does not begin between bar lines', () => {
@@ -906,42 +926,14 @@ describe('playAlong', () => {
       expect(progress(TIMED, timedTaps(...mash))).not.toContain('ok');
     });
 
-    it('comes back in at a later checkpoint on a downbeat', () => {
-      // Checkpoint at moment 4, which is beat 4 of the line. After the slip in
-      // bar 2, coming back in on grid beat 8 measures from bar line 4.
-      const spec: ExerciseSpec = {
-        kind: 'playAlong',
-        phrase: TUNE,
-        timed: {},
-        checkpoints: [0, 4],
-      };
-      const slip = timedTaps(...TUNE_BEATS.slice(0, 5), [D4, 5]);
-      expect(progress(spec, slip)).toBe('4/6');
-      expect(progress(spec, [...slip, ...timedTaps([G4, 8], [E4, 10])])).toBe('6/6 ok');
-    });
-
-    it('re-enters at a checkpoint whose bar line comes before the click began', () => {
-      // Entering moment 4 (beat 4 of the line) on grid beat 0 measures from
-      // bar line -4. The note itself is on a beat that sounded, so it counts.
-      const spec: ExerciseSpec = {
-        kind: 'playAlong',
-        phrase: TUNE,
-        timed: {},
-        checkpoints: [0, 4],
-      };
-      const reentry: ExerciseState = {
-        ...initExercise(),
-        along: { index: 4, struck: new Set(), fresh: new Set(), origin: null, pedalOwed: false },
-      };
-      const state = reduceExercise(spec, reentry, {
-        kind: 'press',
-        midi: G4,
-        atMs: 0,
-        atBeats: 0,
-        held: new Set([G4]),
-      });
-      expect(state.along?.index).toBe(5);
-      expect(state.along?.origin).toBe(-4);
+    it('moves on by the clock alone, and hands back the same state until it does', () => {
+      const state = run(TIMED, timedTaps([E4, 0]));
+      expect(reduceExercise(TIMED, state, { kind: 'tick', atBeats: 1.2 })).toBe(state);
+      const later = reduceExercise(TIMED, state, { kind: 'tick', atBeats: 1.6 });
+      expect([...missedNoteIds(later)]).toEqual(['learn-n1-0']);
+      // An untimed line does not know what time it is.
+      const waiting = run(UNTIMED, taps(E4));
+      expect(reduceExercise(UNTIMED, waiting, { kind: 'tick', atBeats: 9 })).toBe(waiting);
     });
 
     it('takes a chord whose notes each land in the window, in any order', () => {
@@ -951,8 +943,8 @@ describe('playAlong', () => {
         timed: {},
       };
       expect(progress(spec, timedTaps([E4, 0.1], [C4, 0.05], [G4, 2]))).toBe('2/2 ok');
-      // The next moment's note before the chord is complete is a break.
-      expect(progress(spec, timedTaps([E4, 0], [G4, 2]))).toBe('0/2');
+      // Half a chord is a chord missed.
+      expect(progress(spec, timedTaps([E4, 0], [G4, 2]))).toBe('1/2');
     });
   });
 });
@@ -1122,11 +1114,15 @@ describe('playAlong with pedal changes', () => {
     expect(play(PEDALLED, blurred).along?.pedalOwed).toBe(true);
   });
 
-  it('breaks the run on a key pressed while the pedal change is owed', () => {
-    const state = play(PEDALLED, [...chord(C, 0), ['on', 71, 800]]);
+  it('waits for the pedal, whatever is played before it changes', () => {
+    const early: Event[] = [...chord(C, 0), ...lift(C, 600), ...chord(G, 800)];
+    const state = play(PEDALLED, early);
     expect(progressOf(PEDALLED, state).done).toBe(0);
-    expect(state.along?.pedalOwed).toBe(false);
-    expect(state.wrongMidi).toBe(71);
+    expect(state.along?.pedalOwed).toBe(true);
+    // The keys may well be right; it is the pedal that is missing.
+    expect(state.wrongMidi).toBeNull();
+    // Once it changes, the next chord has to be played after it.
+    expect(readout([...early, ['pedal', true, 1200]])).toBe('1/2');
   });
 
   it('does not take a pedal pressed before the chord as a change after it', () => {

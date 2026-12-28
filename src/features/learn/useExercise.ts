@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { subscribeFrame } from '@/app/frameClock';
 import { audioEngine } from '@/audio/AudioEngine';
 import {
   initExercise,
@@ -56,6 +57,15 @@ export function guidePatienceFor(spec: ExerciseSpec): GuidePatience {
 const SKIP_AFTER_MS = 30_000;
 
 const IDLE_PROGRESS: ExerciseProgress = { done: 0, total: 0, satisfied: false };
+
+/**
+ * The moment of the click the player was hearing at `audioTime`. Through
+ * Bluetooth headphones that is well behind the clock, and playing to what they
+ * heard would otherwise read as playing late.
+ */
+function heardAt(audioTime: number): number {
+  return audioTime - audioEngine.getOutputLatencyMs() / 1000;
+}
 
 export interface ExerciseGuideOptions {
   /** When the guide lights; the kind of exercise decides unless this does. */
@@ -146,7 +156,7 @@ export function useExercise(
         kind: 'pedal',
         down,
         atMs: audioTime * 1000,
-        atBeats: beatsAt?.(audioTime) ?? null,
+        atBeats: beatsAt?.(heardAt(audioTime)) ?? null,
       };
       setState((current) => reduceExercise(spec, current, input));
     });
@@ -157,7 +167,7 @@ export function useExercise(
       // From seconds, not from `atMs`: the grid speaks audio-clock seconds, so
       // routing through the rounded millisecond value would lose precision for
       // nothing.
-      const atBeats = beatsAt?.(event.audioTime) ?? null;
+      const atBeats = beatsAt?.(heardAt(event.audioTime)) ?? null;
       const held = heldRef.current;
       let input: ExerciseInput;
 
@@ -187,6 +197,21 @@ export function useExercise(
   }, [spec, beatsAt]);
 
   const progress = spec ? progressOf(spec, current) : IDLE_PROGRESS;
+
+  // A run with the click goes on whether or not a key is pressed, so while one
+  // is going the clock is read each frame. The reducer hands the same state
+  // back until a note goes by, so nothing renders in between.
+  const running = current.timed !== null && !current.timed.over;
+  useEffect(() => {
+    if (!spec || !beatsAt || !running) return;
+    return subscribeFrame(() => {
+      const input: ExerciseInput = {
+        kind: 'tick',
+        atBeats: beatsAt(heardAt(audioEngine.currentTime)),
+      };
+      setState((current) => reduceExercise(spec, current, input));
+    });
+  }, [spec, beatsAt, running]);
 
   // Only getting further than ever before buys more patience. Resetting on any
   // change meant a timed line — where every slip sends the readout back to

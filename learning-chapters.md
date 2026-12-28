@@ -344,21 +344,43 @@ candidate set, which makes it "any two keys N semitones apart" rather than one
 pinned pair — that is what B3's half- and whole-step exercises are, and it is
 also what lets a one-pointer mouse play them.
 
-`rhythm` is the only kind judged on _when_ rather than _what_, and the only one
-that needs something outside the reducer to mean anything. Its `beats` are
-offsets from a bar line rather than absolute positions, so a pattern matches at
-any bar and the user can listen for a bar or two before joining in — which is
-all that counting in ever means. `ExerciseInput` carries `atBeats`, converted
-from the audio clock by the adapter, so the reducer never sees wall time or the
-grid and stays as pure as the rest.
+**A slip never wipes a line.** Without the click the line waits: a wrong key is
+marked and named, and the place is kept. With the click the music runs on, and
+the run is scored as a whole at the end. A `sequence` has one exception, while
+only its first note is in: that same letter again moves the start, so someone
+who began too high to finish can begin again lower down.
 
-It grades in order, against the next target only, exactly as `sequence` does.
-That is what distinguishes playing the rhythm from hitting some of the beats,
-and it is the only way an extra note can be noticed at all. A press that is not
-within tolerance of the next target resets the attempt and is then re-tested as
-a possible _start_ — one rule that forgives a late note, forgives a whole bad
-bar, and stops the step being passed by mashing, since a press between targets
-is on neither the next beat nor a bar line.
+`rhythm`, and a `playAlong` with `timed`, are judged on _when_ as well as
+_what_, by one pure state machine (`timedRun.ts`). Beats are offsets from a bar
+line rather than absolute positions, so a line can come in at any bar and the
+user can listen for a bar or two before joining in — which is all that counting
+in ever means. `ExerciseInput` carries `atBeats`, converted from the audio clock
+by the adapter, which takes the output latency off first (through Bluetooth, the
+click is heard well after it is due). So the reducer never sees wall time or the
+grid and stays as pure as the rest. While a run is going the adapter also sends
+a `tick` each frame: notes go by whether or not a key is pressed.
+
+A run goes like this:
+
+- **It comes in** on the line's first note, up to half a beat from a bar line.
+  Anywhere else in the bar, the lesson says to come in on beat 1.
+- **Each note** is scored by Play's own `scorePlayAlong`, handed beats in place
+  of seconds. Within the tolerance is in time; within half a beat is early or
+  late, never wrong; past that the note is missed. Heads light gold when in time
+  and red when missed.
+- **Every press that plays nothing is a stray**, a second strike of the same key
+  included — otherwise drumming on one key would pass a rhythm that takes any.
+  It is marked as a _wrong key_ only where the line has no such note about then.
+- **It is over** once every note is judged, or a bar after the first note let go
+  by since the last press: nobody has to sit out a line they stopped playing.
+- **It passes** with four notes in five in time and no more than one stray for
+  every five notes. A one-bar rhythm therefore still needs every note, and
+  mashing fails on the strays however many beats it hits.
+- **Coming in again** needs no wait. A press on a bar line that begins the line
+  starts a new run if this one has been left (two notes gone by) or ends badly
+  there and then. Where the line has its opening note on that very beat, as Ode
+  to Joy does in bar 4, one press cannot say which was meant, so both are kept
+  (`TimedRun.again`) until a press fits only one of them.
 
 Tolerance is `DEFAULT_RHYTHM_TOLERANCE_BEATS`, a quarter of a beat either side,
 stated in beats rather than milliseconds so it means the same thing at any
@@ -372,16 +394,11 @@ lit heads read one object; a catalog check pins `visual.phrase === spec.phrase`.
 The line is walked as _moments_ (`momentsOf`), every note that starts on one
 beat, so a chord is one step however it is struck.
 
-One rule for getting it wrong in all three modes: a press that is not one of
-the due moment's remaining notes — or, timed, not where it was due — falls
-back to the latest `checkpoints` entry and is re-tested there. That is
-`sequence`'s restart and `rhythm`'s re-test-as-a-start, and it is what makes
-mashing fail. Untimed, a moment's notes accumulate in any order (Play's
+Untimed, a press that is not one of the due moment's remaining notes is wrong
+and changes nothing else. A moment's notes accumulate in any order (Play's
 Training semantics, and what lets one mouse pointer finish a two-hand moment);
 with `together` the keys down must equal the moment exactly, so "move one note"
-means the old note has to come up. Timed, the entry rule is `rhythm`'s, shared
-through `barOriginFor`, guarded on where the _note_ falls rather than the bar
-line, since a checkpoint in bar 5 legitimately measures from before the click.
+means the old note has to come up, and so does a wrong one.
 
 The stave lights a line **by position**, not by pitch: `litNoteIds` replaces
 `litMidis` for a `playAlong` step, so a tune with six Es lights the ones played
@@ -392,7 +409,7 @@ system holding the due note is scrolled into view as the attempt moves on.
 
 Patience runs on the step's best, not its latest: the idle clock resets only
 when `done` reaches a new high. Resetting on any change meant a timed line,
-where every slip sends the readout to zero, never offered Skip to the person
+where every new run counts from zero, never offered Skip to the person
 retrying it hardest.
 
 A step clicks at its own **tempo** (`tempo`, 60 unless stated) — the practice
@@ -423,7 +440,8 @@ the very piece promised.
 
 A line can ask for **the pedal changed with the harmony** (`pedal:
 'changeEach'`): once a moment's notes are in it waits (`AlongRun.pedalOwed`)
-for a fresh press of the pedal, and a key pressed meanwhile breaks the run. The
+for a fresh press of the pedal, and keys pressed meanwhile count for nothing —
+the page goes on saying to change the pedal. The
 press has to come _after_ the notes, so a pedal held straight through a change
 leaves no new press — exactly the blur being taught against. The pedal reaches
 the reducer as one pedal: `useExercise` reads `audioEngine.subscribeSustain`,

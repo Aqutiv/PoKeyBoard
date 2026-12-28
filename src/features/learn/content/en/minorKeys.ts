@@ -47,7 +47,7 @@ export const minorKeysEn: ChapterProse = {
     heading: 'Natural minor by heart',
     body: [
       'Play D natural minor up one octave, from D to D, with no page to read it from.',
-      'Every note has to climb: a note back down, or a white B where B flat belongs, starts the scale again.',
+      'Every note has to climb: a note back down, or a white B where B flat belongs, does not count.',
     ],
     prompt: 'Play D natural minor up, from D to D.',
   },
@@ -83,7 +83,7 @@ export const minorKeysEn: ChapterProse = {
     heading: 'Harmonic minor by heart',
     body: [
       'The same climb, with the seventh raised: B flat, a wide step to C sharp, then home.',
-      'A plain C this time starts the scale again.',
+      'A plain C is a wrong note this time.',
     ],
     prompt: 'Play D harmonic minor up, from D to D.',
   },

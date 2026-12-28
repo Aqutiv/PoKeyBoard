@@ -1472,6 +1472,8 @@ export interface ScoreRenderInput {
    * the moment one E is held.
    */
   litNoteIds?: ReadonlySet<string>;
+  /** Notes a lesson's run let go by, drawn in the red that marks a wrong key. */
+  missedNoteIds?: ReadonlySet<string>;
   /** The passage playback repeats, shaded behind the music. */
   loop?: { startMs: number; endMs: number } | null;
 }
@@ -2618,7 +2620,7 @@ function drawChords(
     // The last two used to be excused on the grounds that a lesson snippet was
     // whole notes with no ties; the rhythm chapter's beamed eighths ended that.
     if (!drawsStaff(view, chord.staff)) continue;
-    drawChord(ctx, view, chord, playheadMs, palette, beamLines, lit);
+    drawChord(ctx, view, chord, playheadMs, palette, beamLines, lit, input.missedNoteIds);
   }
 }
 
@@ -2641,6 +2643,7 @@ function drawChord(
   palette: ScorePalette,
   beamLines: BeamLines,
   lit: LitTest,
+  missed: ReadonlySet<string> | undefined,
 ): void {
   const x = xForMs(view, chord.displayStartMs);
   if (x < view.gutterPx - 40) return;
@@ -2686,7 +2689,8 @@ function drawChord(
     const held = lit(note);
     // A head, its accidental and its dot light; the stem, flag and beam
     // belong to the whole chord, and stay in ink.
-    ctx.fillStyle = sounding || held ? palette.highlight : palette.note;
+    ctx.fillStyle =
+      sounding || held ? palette.highlight : missed?.has(note.id) ? palette.record : palette.note;
 
     // The font's head, a hollow one's hole and all, filled like any other.
     drawGlyph(ctx, head, headX(note) - headOrigin, y, GAP);

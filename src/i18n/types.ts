@@ -491,6 +491,13 @@ export interface Messages {
     wrongKey: (p: { note: string }) => string;
     /** The right letter, but not the key asked for. */
     wrongOctave: string;
+    /** How a line played with the click went: how many of its notes were in time. */
+    timedResult: (p: { done: number; total: number }) => string;
+    /** Presses that played nothing, listed after the late and missed notes. */
+    strayKeys: (p: { count: number }) => string;
+    /** The opening note was pressed off the beat it begins on. */
+    comeIn: string;
+    comeInAgain: string;
     /** A drill asking its slipped rounds a second time. */
     drillAgain: string;
     listen: string;
