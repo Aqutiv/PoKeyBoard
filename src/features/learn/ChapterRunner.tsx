@@ -584,6 +584,8 @@ export function ChapterRunner({
     setAnchorMidi(DEFAULT_ANCHOR_MIDI);
     // Whatever step comes next is come to afresh, the one just left included.
     setSettledStepId(null);
+    // Now rather than on the way back in, when it would count against the step.
+    setHintedSpec(null);
     setDemoPlaying(false);
     setShownDemo(null);
   };

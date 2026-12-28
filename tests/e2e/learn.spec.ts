@@ -1322,6 +1322,23 @@ test.describe('stars and the closing card', () => {
     await expect(page.locator('.learn-finish__step')).toHaveCount(0);
   });
 
+  test('forgets being shown a step once it is left for the closing card', async ({ page }) => {
+    // "Show me" is only offered after fifteen seconds, and this waits them out.
+    test.slow();
+    await openAt(page, 9, { done: true, stars: ONE_WEAK });
+    const weak = page.getByRole('button', { name: 'Find the notes first' });
+    await weak.click();
+    await page.getByRole('button', { name: 'Show me' }).click({ timeout: 30_000 });
+    await expect(page.locator('.learn-runner__keyboard .piano-key.is-target')).not.toHaveCount(0);
+    await page.getByRole('button', { name: 'Done' }).click();
+    await expect(finishHeading(page)).toBeVisible();
+
+    await weak.click();
+    await expect(progressLine(page)).toHaveText('0 of 14');
+    for (const code of PHRASE) await playKey(page, code);
+    await expect(starsOf(page, '.learn-done')).toHaveAccessibleName('3 of 3 stars');
+  });
+
   test('opens a finished chapter on its closing card, and goes on to the next', async ({
     page,
   }) => {
