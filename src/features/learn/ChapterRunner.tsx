@@ -7,7 +7,11 @@ import {
 } from '@/app/hooks/useAudioEngine';
 import { useMediaQuery } from '@/app/hooks/useMediaQuery';
 import { useRouter } from '@/app/routerContext';
-import { whiteKeyCount } from '@/features/keyboard/keyboardGeometry';
+import {
+  FULL_RANGE_HIGH,
+  FULL_RANGE_LOW,
+  whiteKeyCount,
+} from '@/features/keyboard/keyboardGeometry';
 import { PianoKeyboard } from '@/features/keyboard/PianoKeyboard';
 import { majorTonicName } from '@/features/notation/keySignature';
 import { isBusyState } from '@/features/transport/transportMachine';
@@ -24,9 +28,11 @@ import type { ChapterProse } from './content/types';
 import { playPhrase, stopDemo, type ScheduledDemo } from './demo';
 import { handoffTitle, openHandoff, revealHandoffInLibrary } from './handoff';
 import type { DrillRound } from './drill';
-import { noteLabel } from './noteLabel';
+import { noteLabel, playedKeyLabel } from './noteLabel';
+import type { ExerciseSpec } from './exerciseSpec';
 import {
   dueNoteId,
+  isOctavePinned,
   needsRangeShift,
   struckNoteIds,
   targetMidisFor,
@@ -48,6 +54,7 @@ const LESSON_TIME_SIGNATURE = { numerator: 4, denominator: 4 } as const;
 const LISTEN_LEAD_S = 0.25;
 const EMPTY_TARGETS: ReadonlySet<number> = new Set();
 const NO_WRONG: ReadonlySet<number> = new Set();
+const WHOLE_PIANO: MidiRange = { lowMidi: FULL_RANGE_LOW, highMidi: FULL_RANGE_HIGH };
 
 /**
  * What a drill round asks for, in words. A reading round asks with its
@@ -84,6 +91,22 @@ function drillPrompt(round: DrillRound | null, m: Messages): string {
   }
 }
 
+/** What a wrong key was called, in the words of the step it was pressed in. */
+function wrongKeyLabel(
+  midi: number,
+  step: LearnStep | undefined,
+  round: DrillRound | null,
+): string {
+  if (step?.kind === 'drill') {
+    // A drill that asks in flats answers in flats.
+    if (step.drill.kind === 'namedKey') return noteLabel(midi, step.drill.spelling);
+    return playedKeyLabel(midi, round?.signature ?? round?.key);
+  }
+  const phrase =
+    step?.kind === 'exercise' && step.spec.kind === 'playAlong' ? step.spec.phrase : undefined;
+  return playedKeyLabel(midi, phrase?.keySignature);
+}
+
 interface ChapterRunnerProps {
   chapterId: LearnChapterId;
   progress: LearnProgress;
@@ -114,7 +137,8 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   const [index, setIndex] = useState(openingIndex);
   const [anchorMidi, setAnchorMidi] = useState(DEFAULT_ANCHOR_MIDI);
   const [range, setRange] = useState<MidiRange>({ lowMidi: 60, highMidi: 72 });
-  const [showingHint, setShowingHint] = useState(false);
+  /** The exercise, or the drill round, that "Show me" was pressed for. */
+  const [hintedSpec, setHintedSpec] = useState<ExerciseSpec | null>(null);
   const [demoPlaying, setDemoPlaying] = useState(false);
   /** The demo whose notes light as they sound; null for one only to be heard. */
   const [shownDemo, setShownDemo] = useState<ScheduledDemo | null>(null);
@@ -177,7 +201,7 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   const tempo = step?.tempo ?? DEFAULT_LESSON_BPM;
   const click = useLessonClick(wantsClick && pianoReady, tempo, LESSON_TIME_SIGNATURE);
 
-  const exercise = useExercise(spec, click.beatsAt);
+  const exercise = useExercise(spec, click.beatsAt, { listening: demoPlaying });
   const quiz = useQuiz(step?.kind === 'quiz' ? step : null);
   const drill = useDrill(step?.kind === 'drill' ? step : null);
   // The same hook the piano lights its own keys from, so the stave and the
@@ -192,7 +216,8 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   // the previous one's hint still showing.
   if (step !== undefined && settledStepId !== step.id) {
     setSettledStepId(step.id);
-    setShowingHint(false);
+    // Coming back to a step finds it unlit, though its exercise is the same.
+    setHintedSpec(null);
     // Its sound is called off below, once this step has gone.
     setDemoPlaying(false);
     setShownDemo(null);
@@ -208,10 +233,16 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   const playSpec = isDrill ? drill.spec : spec;
   const readout = isDrill ? drill.progress : exercise.progress;
 
+  // Lit when asked for with "Show me", which lasts for the exercise or the one
+  // round, and otherwise only while the player is stuck on a key.
+  const showingHint = playSpec !== null && hintedSpec === playSpec;
+  const lightsTargets = showingHint || playing.guideOn;
   const targetMidis = useMemo(() => {
-    if (!playSpec || !showingHint) return EMPTY_TARGETS;
-    return targetMidisFor(playSpec, playing.state, range);
-  }, [playSpec, showingHint, playing.state, range]);
+    if (!playSpec || !lightsTargets) return EMPTY_TARGETS;
+    // A key that can only be one key is lit wherever it is: the screen may not
+    // show it, but a light-up keyboard under the hands does.
+    return targetMidisFor(playSpec, playing.state, isOctavePinned(playSpec) ? WHOLE_PIANO : range);
+  }, [playSpec, lightsTargets, playing.state, range]);
 
   const wantsShift = playSpec ? needsRangeShift(playSpec, playing.state, range) : false;
 
@@ -223,7 +254,7 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
     [alongSpec, exercise.state],
   );
   const focusNoteId = alongSpec ? dueNoteId(alongSpec, exercise.state) : null;
-  const wrongMidi = alongSpec ? exercise.state.wrongMidi : null;
+  const { wrongMidi, wrongOctave } = playing.state;
   const wrongMidis = useMemo(
     () => (wrongMidi === null ? NO_WRONG : new Set([wrongMidi])),
     [wrongMidi],
@@ -570,6 +601,17 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
                   ? m.learn.exerciseDone
                   : m.learn.progress({ done: readout.done, total: readout.total })}
             </p>
+            {/* Always there, so a screen reader hears what lands in it. */}
+            <p className="learn-exercise__wrong" role={timedSpec ? undefined : 'status'}>
+              {wrongMidi === null || readout.satisfied
+                ? null
+                : wrongOctave
+                  ? m.learn.wrongOctave
+                  : m.learn.wrongKey({ note: wrongKeyLabel(wrongMidi, step, drill.round) })}
+            </p>
+            {isDrill && drill.repeating ? (
+              <p className="learn-exercise__shift">{m.learn.drillAgain}</p>
+            ) : null}
             {alongSpec?.pedal && exercise.state.along?.pedalOwed && !readout.satisfied ? (
               <p className="learn-exercise__pedal">
                 {sustainDown ? m.learn.pedalChange : m.learn.pedalPress}
@@ -581,12 +623,13 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
               <p className="learn-exercise__shift">{m.learn.shiftHint}</p>
             ) : null}
             <div className="learn-exercise__actions">
-              {playing.hintAvailable && !showingHint ? (
+              {/* In a drill the guide has already shown all there is to show. */}
+              {playing.hintAvailable && !showingHint && !(isDrill && playing.guideOn) ? (
                 <button
                   type="button"
                   className="btn btn--small"
                   onClick={() => {
-                    setShowingHint(true);
+                    setHintedSpec(playSpec);
                     if (listen) onListen();
                   }}
                 >

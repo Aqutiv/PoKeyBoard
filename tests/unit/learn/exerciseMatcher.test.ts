@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   dueNoteId,
   initExercise,
+  isOctavePinned,
   needsRangeShift,
   progressOf,
   reduceExercise,
@@ -1136,5 +1137,98 @@ describe('playAlong with pedal changes', () => {
     expect(progressOf(plain, state).done).toBe(1);
     const keys: ExerciseSpec = { kind: 'exactKeys', midis: [60] };
     expect(progressOf(keys, play(keys, [['pedal', true, 0]])).done).toBe(0);
+  });
+});
+
+describe('wrong keys', () => {
+  const taps = (...midis: number[]): Beat[] =>
+    midis.flatMap((midi, index): Beat[] => [
+      ['on', midi, index * 500],
+      ['off', midi, index * 500 + 200],
+    ]);
+  const PHRASE: LearnPhrase = {
+    bpm: 60,
+    timeSignature: { numerator: 4, denominator: 4 },
+    events: [
+      [0, 'E4', 1],
+      [1, 'F4', 1],
+    ],
+  };
+
+  // One row per kind that has a wrong key: [spec, a wrong press, a right one].
+  const JUDGED: [string, ExerciseSpec, number, number][] = [
+    ['pitchClass', { kind: 'pitchClass', pitchClass: 0 }, 62, 72],
+    ['exactKeys', { kind: 'exactKeys', midis: [60, 64] }, 62, 64],
+    ['interval', { kind: 'interval', semitones: 1, lowerPitchClass: 4 }, 62, 65],
+    ['blackKeyGroup', { kind: 'blackKeyGroup', size: 2 }, 66, 63],
+    ['sequence', { kind: 'sequence', pitchClasses: [0, 2] }, 62, 60],
+    ['playAlong', { kind: 'playAlong', phrase: PHRASE }, 62, 64],
+    [
+      'chord',
+      {
+        kind: 'chord',
+        chord: { root: 0, quality: 'major' },
+        together: { overlap: true, onsetWindowMs: 400 },
+      },
+      62,
+      67,
+    ],
+  ];
+
+  it.each(JUDGED)('%s marks a wrong key, and never a right one', (_kind, spec, wrong, right) => {
+    const slipped = run(spec, taps(wrong));
+    expect(slipped).toMatchObject({ wrongMidi: wrong, slips: 1, stuck: 1, started: true });
+    expect(slipped.satisfied).toBe(false);
+    expect(run(spec, taps(right))).toMatchObject({ wrongMidi: null, slips: 0, stuck: 0 });
+    // Right straight after wrong: the mark goes, and the slip is remembered.
+    expect(run(spec, taps(wrong, right))).toMatchObject({ wrongMidi: null, slips: 1, stuck: 0 });
+  });
+
+  it('calls nothing wrong where any key will do', () => {
+    const free: ExerciseSpec[] = [
+      { kind: 'distinctKeys', count: 9 },
+      { kind: 'risingLeap', minSemitoneGap: 40 },
+      { kind: 'interval', semitones: 2 },
+    ];
+    for (const spec of free) {
+      const state = run(spec, taps(60, 61, 71));
+      expect(state, spec.kind).toMatchObject({ wrongMidi: null, slips: 0, started: true });
+    }
+  });
+
+  it('keeps the mark through the release, and counts each slip until the way on', () => {
+    const spec: ExerciseSpec = { kind: 'pitchClass', pitchClass: 0 };
+    expect(
+      run(spec, [
+        ['on', 62],
+        ['off', 62],
+      ]).wrongMidi,
+    ).toBe(62);
+    expect(run(spec, taps(62, 64, 65))).toMatchObject({ wrongMidi: 65, slips: 3, stuck: 3 });
+  });
+
+  it('tells the right letter in the wrong octave from a wrong letter', () => {
+    const exact: ExerciseSpec = { kind: 'exactKeys', midis: [60] };
+    expect(run(exact, taps(72)).wrongOctave).toBe(true);
+    expect(run(exact, taps(74)).wrongOctave).toBe(false);
+    const line: ExerciseSpec = { kind: 'playAlong', phrase: PHRASE };
+    expect(run(line, taps(76)).wrongOctave).toBe(true);
+    // An E again once the F is due is just a wrong note.
+    expect(run(line, taps(64, 76)).wrongOctave).toBe(false);
+  });
+
+  it('judges an interval on the last two keys, not on every key so far', () => {
+    const whole: ExerciseSpec = { kind: 'interval', semitones: 2 };
+    // C, G, D: C and D are a whole step apart, but not one after the other.
+    expect(progress(whole, taps(60, 67, 62))).not.toContain('ok');
+    expect(progress(whole, taps(67, 60, 62))).toContain('ok');
+    // C again counts as newly played: C, G, C, D ends on a whole step.
+    expect(progress(whole, taps(60, 67, 60, 62))).toContain('ok');
+  });
+
+  it('knows which exercises ask for one key and no other', () => {
+    expect(isOctavePinned({ kind: 'exactKeys', midis: [60] })).toBe(true);
+    expect(isOctavePinned({ kind: 'playAlong', phrase: PHRASE })).toBe(true);
+    expect(isOctavePinned({ kind: 'pitchClass', pitchClass: 0 })).toBe(false);
   });
 });

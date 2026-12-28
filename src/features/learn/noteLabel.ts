@@ -20,6 +20,28 @@ const LETTERS = 'CDEFGAB';
 const SIGNS = ['♭', '', '♯'];
 
 /**
+ * How a black key is most often written when nothing around it says: C♯, E♭,
+ * F♯, A♭ and B♭, which are the names the keys nearest C major give them.
+ */
+const USUAL_SPELLING: Readonly<Record<number, NoteSpelling>> = {
+  1: 'sharp',
+  3: 'flat',
+  6: 'sharp',
+  8: 'flat',
+  10: 'flat',
+};
+
+/**
+ * The name to give a key the player pressed by mistake, which no lesson spelled:
+ * as the key signature there would write it, past one sharp or flat, and else
+ * by its usual name. D minor's one flat must not make its C♯ a D♭.
+ */
+export function playedKeyLabel(midi: number, fifths = 0): string {
+  if (Math.abs(fifths) >= 2) return noteLabel(midi, fifths > 0 ? 'sharp' : 'flat');
+  return noteLabel(midi, USUAL_SPELLING[((midi % 12) + 12) % 12]);
+}
+
+/**
  * A note's name without its octave: "C", "D♯", "E♭".
  *
  * Takes a midi number or a bare pitch class — both call sites already hold one

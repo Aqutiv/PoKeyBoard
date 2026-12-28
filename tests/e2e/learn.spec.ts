@@ -56,6 +56,10 @@ const nextButton = (page: Page) => page.getByRole('button', { name: 'Next' });
  * a round is credited.
  */
 const DRILL_HOLD_MS = 500;
+/** What the lesson says about the last wrong key, empty when there was none. */
+const wrongLine = (page: Page) => page.locator('.learn-exercise__wrong');
+/** The keys marked wrong on the piano. */
+const wrongKeys = (page: Page) => page.locator('.learn-runner__keyboard .piano-key.is-wrong');
 const settleDrillHold = (page: Page) => page.waitForTimeout(DRILL_HOLD_MS + 150);
 
 /**
@@ -239,6 +243,30 @@ test.describe('chapter runner', () => {
     await page.getByRole('button', { name: 'Back' }).click();
     await expect(lit).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Listen' })).toBeEnabled();
+  });
+
+  test('lights the next key of a line after a wrong one, until it is played', async ({ page }) => {
+    await openChapterAt(page, 'Your First Melody', 'firstMelody', 3);
+    const target = page.locator('.learn-runner__keyboard .piano-key[data-target]');
+    await playKey(page, 'KeyD'); // E4, the first note
+    await expect(target).toHaveCount(0);
+    await playKey(page, 'KeyH'); // A4 — not the E that comes next
+    await expect(wrongLine(page)).toHaveText('That was A.');
+    await expect(wrongKeys(page)).toHaveAccessibleName(/A4/);
+    await expect(target).toHaveAccessibleName(/E4/);
+    await playKey(page, 'KeyD');
+    await expect(wrongLine(page)).toBeEmpty();
+    await expect(wrongKeys(page)).toHaveCount(0);
+    await expect(target).toHaveCount(0);
+  });
+
+  test('calls no key wrong where any key will do', async ({ page }) => {
+    await openChapterOne(page);
+    await playKey(page, 'KeyA');
+    await playKey(page, 'KeyA');
+    await expect(progressLine(page)).toHaveText('1 of 3');
+    await expect(wrongLine(page)).toBeEmpty();
+    await expect(wrongKeys(page)).toHaveCount(0);
   });
 
   test('accepts a rising leap of at least an octave', async ({ page }) => {
@@ -500,7 +528,11 @@ test.describe('chapter three', () => {
     await playKey(page, 'KeyA'); // C4
     await playKey(page, 'KeyW'); // C#4 — touching, so still only half of it
     await expect(progressLine(page)).toHaveText('1 of 2');
-    await playKey(page, 'KeyS'); // D4 — C4 to D4 skips C#4
+    // D4 is a whole step from the C4 before, but straight after C#4 it is
+    // only the next half: the two keys pressed last are what is judged.
+    await playKey(page, 'KeyS');
+    await expect(progressLine(page)).toHaveText('1 of 2');
+    await playKey(page, 'KeyA'); // C4 — D4 to C4 skips C#4
     await expect(progressLine(page)).toHaveText('Nicely done.');
   });
 
@@ -555,19 +587,27 @@ test.describe('chapter three', () => {
     await expect(nextButton(page)).toBeDisabled();
 
     await playKey(page, 'KeyS'); // D4 — named, but not the key named
+    await expect(wrongLine(page)).toHaveText('That was D.');
+    await expect(wrongKeys(page)).toHaveAccessibleName(/D4/);
     await settleDrillHold(page);
     await expect(progressLine(page)).toHaveText('0 of 5');
 
     await playKey(page, 'KeyW'); // C#4 is D♭
     // The readout confirms on the press; the question itself only changes once
-    // the hold is up.
-    await expect(progressLine(page)).toHaveText('1 of 5');
+    // the hold is up. The slip has cost a round, which waits at the end.
+    await expect(progressLine(page)).toHaveText('1 of 6');
+    await expect(wrongKeys(page)).toHaveCount(0);
     await expect(page.locator('.learn-exercise__prompt')).toHaveText('Play A♭.');
 
     for (const code of ['KeyY', 'KeyE', 'KeyU', 'KeyT']) {
       await playKey(page, code);
       await settleDrillHold(page);
     }
+    await expect(progressLine(page)).toHaveText('5 of 6');
+    await expect(page.getByText('Once more, for the ones that slipped.')).toBeVisible();
+    await expect(page.locator('.learn-exercise__prompt')).toHaveText('Play D♭.');
+    await playKey(page, 'KeyW');
+    await settleDrillHold(page);
     await expect(progressLine(page)).toHaveText('Nicely done.');
     await expect(nextButton(page)).toBeEnabled();
   });
@@ -647,14 +687,15 @@ test.describe('chapter four', () => {
     // C5 is a C too, but it is not the C that is written, and a reading round
     // is about which line the note sits on.
     await playKey(page, 'KeyK');
+    await expect(wrongLine(page)).toHaveText('Right letter, but in another octave.');
     await settleDrillHold(page);
     await expect(progressLine(page)).toHaveText('0 of 5');
 
-    // Same stride-3 order: C F D G E.
-    for (const [index, code] of ['KeyA', 'KeyF', 'KeyS', 'KeyG', 'KeyD'].entries()) {
+    // Same stride-3 order: C F D G E, and the C that slipped once more.
+    for (const [index, code] of ['KeyA', 'KeyF', 'KeyS', 'KeyG', 'KeyD', 'KeyA'].entries()) {
       await playKey(page, code);
       const done = index + 1;
-      await expect(progressLine(page)).toHaveText(done === 5 ? 'Nicely done.' : `${done} of 5`);
+      await expect(progressLine(page)).toHaveText(done === 6 ? 'Nicely done.' : `${done} of 6`);
       await settleDrillHold(page);
     }
     await expect(nextButton(page)).toBeEnabled();
@@ -806,10 +847,11 @@ test.describe('chapter five', () => {
     await settleDrillHold(page);
     await expect(progressLine(page)).toHaveText('0 of 5');
 
-    for (const [index, code] of READING_CODES.entries()) {
-      await playKey(page, code); // C3, F3, D3, G3, E3
+    // C3, F3, D3, G3, E3, and the C that slipped once more.
+    for (const [index, code] of [...READING_CODES, READING_CODES[0]!].entries()) {
+      await playKey(page, code);
       const done = index + 1;
-      await expect(progressLine(page)).toHaveText(done === 5 ? 'Nicely done.' : `${done} of 5`);
+      await expect(progressLine(page)).toHaveText(done === 6 ? 'Nicely done.' : `${done} of 6`);
       await settleDrillHold(page);
     }
     await expect(nextButton(page)).toBeEnabled();
@@ -1289,7 +1331,8 @@ test.describe('chapter nine', () => {
     // Past the onset window, the chord alone is the chord.
     await page.waitForTimeout(500);
     await strike(page, ['KeyD', 'KeyG', 'KeyJ']);
-    await expect(progressLine(page)).toHaveText('2 of 6');
+    // And E minor will be asked for once more.
+    await expect(progressLine(page)).toHaveText('2 of 7');
   });
 
   test('takes a chord rolled with one mouse pointer', async ({ page }) => {
@@ -1609,7 +1652,7 @@ test.describe('intermediate chapter two', () => {
     await expect(progressLine(page)).toHaveText('0 of 6');
 
     await playKey(page, 'KeyL'); // D5: D, an octave up
-    await expect(progressLine(page)).toHaveText('1 of 6');
+    await expect(progressLine(page)).toHaveText('1 of 7');
     await expect(page.getByRole('img', { name: 'Key signature: 1 flat' })).toBeVisible();
   });
 
@@ -1772,10 +1815,10 @@ test.describe('intermediate chapter three', () => {
     await settleDrillHold(page);
     await expect(progressLine(page)).toHaveText('0 of 7');
     await playKey(page, 'KeyT'); // F♯4
-    await expect(progressLine(page)).toHaveText('1 of 7');
+    await expect(progressLine(page)).toHaveText('1 of 8');
     await expect(prompt).toHaveText('In F major, play degree 4.');
     await playKey(page, 'KeyU'); // B♭4
-    await expect(progressLine(page)).toHaveText('2 of 7');
+    await expect(progressLine(page)).toHaveText('2 of 8');
   });
 
   test('plays D major up and down in time', async ({ page }) => {
@@ -1856,10 +1899,13 @@ test.describe('intermediate chapter four', () => {
       ] as const
     ).entries()) {
       await playKey(page, code);
-      await expect(progressLine(page)).toHaveText(`${round + 1} of 6`);
+      await expect(progressLine(page)).toHaveText(`${round + 1} of 7`);
       await expect(prompt).toHaveText(`Play the home note of ${nextKey}’s relative minor.`);
     }
     await playKey(page, 'KeyS');
+    // C major slipped, so it comes round once more.
+    await expect(prompt).toHaveText('Play the home note of C major’s relative minor.');
+    await playKey(page, 'KeyH');
     await expect(progressLine(page)).toHaveText('Nicely done.');
   });
 

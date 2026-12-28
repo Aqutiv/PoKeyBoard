@@ -12,14 +12,63 @@ import type { ExerciseSpec } from './exerciseSpec';
 
 /** Long enough to think, short enough not to feel abandoned. */
 const HINT_AFTER_MS = 15_000;
+/**
+ * When the next key lights by itself, as a guide: after `slips` wrong keys, or
+ * `pauseMs` without getting any further. Until the first key is pressed it is
+ * `openingMs` instead, since someone still reading the step is not stuck.
+ */
+export interface GuidePatience {
+  slips: number;
+  pauseMs: number;
+  openingMs: number;
+}
+/** A line to play: finding the key is not the point, so help comes at once. */
+export const LINE_PATIENCE: GuidePatience = {
+  slips: 1,
+  pauseMs: 5_000,
+  openingMs: HINT_AFTER_MS,
+};
+/** A key to find: the light is the answer, so it takes longer to give. */
+export const FIND_PATIENCE: GuidePatience = {
+  slips: 2,
+  pauseMs: 10_000,
+  openingMs: HINT_AFTER_MS,
+};
+
+/** How soon an exercise's guide lights. A switch, so a new kind has to say. */
+export function guidePatienceFor(spec: ExerciseSpec): GuidePatience {
+  switch (spec.kind) {
+    case 'sequence':
+    case 'playAlong':
+    case 'rhythm':
+      return LINE_PATIENCE;
+    case 'distinctKeys':
+    case 'risingLeap':
+    case 'pitchClass':
+    case 'exactKeys':
+    case 'interval':
+    case 'blackKeyGroup':
+    case 'chord':
+      return FIND_PATIENCE;
+  }
+}
 /** Nobody should be trapped on step one of a beginner course. */
 const SKIP_AFTER_MS = 30_000;
 
 const IDLE_PROGRESS: ExerciseProgress = { done: 0, total: 0, satisfied: false };
 
+export interface ExerciseGuideOptions {
+  /** When the guide lights; the kind of exercise decides unless this does. */
+  patience?: GuidePatience;
+  /** A demo is playing: listening is not being stuck, so the guide waits. */
+  listening?: boolean;
+}
+
 export interface ExerciseSession {
   state: ExerciseState;
   progress: ExerciseProgress;
+  /** The player is stuck: light the next key until it is played. */
+  guideOn: boolean;
   hintAvailable: boolean;
   skipAvailable: boolean;
   reset: () => void;
@@ -30,7 +79,7 @@ export interface ExerciseSession {
  *
  * Matching lives entirely in the pure reducer; this hook owns only the
  * subscription, the held-note bookkeeping the engine does not do for us, and
- * the two patience timers. Idle time is counted in ticks rather than read off
+ * the patience timers. Idle time is counted in ticks rather than read off
  * a clock, so nothing here is impure at render time.
  */
 export function useExercise(
@@ -38,7 +87,9 @@ export function useExercise(
   /** Converts an audio-clock time to fractional click beats; `null` when no
    *  click is running. Must be referentially stable — see `LessonClick`. */
   beatsAt?: (audioTimeSeconds: number) => number | null,
+  { patience: givenPatience, listening = false }: ExerciseGuideOptions = {},
 ): ExerciseSession {
+  const guide = givenPatience ?? (spec ? guidePatienceFor(spec) : FIND_PATIENCE);
   const [state, setState] = useState<ExerciseState>(initExercise);
   /**
    * How far the player's patience has run since it was last renewed (`epoch`):
@@ -161,9 +212,23 @@ export function useExercise(
     };
   }, [spec, satisfied, epoch]);
 
+  // The place the player last ran out of time at. Moving on from it puts the
+  // guide out by itself, so each light lasts for one key and no longer.
+  const [pausedAt, setPausedAt] = useState<{ spec: ExerciseSpec; done: number } | null>(null);
+  const { done } = progress;
+  const pauseMs = current.started ? guide.pauseMs : guide.openingMs;
+  useEffect(() => {
+    if (!spec || satisfied || listening) return;
+    const id = window.setTimeout(() => setPausedAt({ spec, done }), pauseMs);
+    return () => window.clearTimeout(id);
+  }, [spec, satisfied, listening, done, pauseMs]);
+  const outOfTime = pausedAt !== null && pausedAt.spec === spec && pausedAt.done === done;
+
   return {
     state: current,
     progress,
+    guideOn:
+      spec !== null && !satisfied && !listening && (current.stuck >= guide.slips || outOfTime),
     hintAvailable: !satisfied && patience.stage >= 1,
     skipAvailable: !satisfied && patience.stage >= 2,
     reset,

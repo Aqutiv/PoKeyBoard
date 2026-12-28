@@ -3,13 +3,26 @@ import { drillRoundAt, type DrillRound } from './drill';
 import type { ExerciseProgress } from './exerciseMatcher';
 import type { ExerciseSpec } from './exerciseSpec';
 import type { DrillStep } from './types';
-import { useExercise, type ExerciseSession } from './useExercise';
+import {
+  FIND_PATIENCE,
+  useExercise,
+  type ExerciseSession,
+  type GuidePatience,
+} from './useExercise';
 
 const IDLE_PROGRESS: ExerciseProgress = { done: 0, total: 0, satisfied: false };
 
 /** Long enough to see the note you just found light up, short enough to keep
  *  a five-round drill feeling brisk. */
 const HOLD_MS = 500;
+
+/** Only a drill's first round comes with a card to read. */
+const NEXT_ROUND_PATIENCE: GuidePatience = { ...FIND_PATIENCE, openingMs: FIND_PATIENCE.pauseMs };
+
+/** The rounds a drill asks to begin with, by number. */
+function roundsOf(step: DrillStep | null): readonly number[] {
+  return Array.from({ length: step?.rounds ?? 0 }, (_, round) => round);
+}
 
 export interface DrillSession {
   /** The current round's spec, or null once every round is done. */
@@ -19,6 +32,8 @@ export interface DrillSession {
   play: ExerciseSession;
   /** Counted in rounds, not notes: "3 of 6". */
   progress: ExerciseProgress;
+  /** The rounds asked first are done, and it is asking the slipped ones again. */
+  repeating: boolean;
 }
 
 /**
@@ -28,8 +43,15 @@ export interface DrillSession {
  * `ExerciseSpec` handed to `useExercise`, which already resets everything it
  * owns whenever the spec identity changes — so a new round arrives clean, with
  * its own patience timers and its own hint, for free.
+ *
+ * A round with a wrong key in it is asked once more after the rest. The right
+ * key always counts, so nobody is held up, but pressing every key until one
+ * works doubles the drill rather than finishing it.
  */
 export function useDrill(step: DrillStep | null): DrillSession {
+  /** The rounds to ask, by number: the drill's own, then those that slipped. */
+  const [asked, setAsked] = useState(() => roundsOf(step));
+  /** Where in `asked` the drill has got to. */
   const [round, setRound] = useState(0);
   /** The round whose answer is being held on screen; -1 when none is. */
   const [scored, setScored] = useState(-1);
@@ -39,26 +61,39 @@ export function useDrill(step: DrillStep | null): DrillSession {
   const [activeStep, setActiveStep] = useState(step);
   if (activeStep !== step) {
     setActiveStep(step);
+    setAsked(roundsOf(step));
     setRound(0);
     setScored(-1);
   }
 
-  const total = step?.rounds ?? 0;
+  const total = asked.length;
   const satisfied = total > 0 && round >= total;
 
   // Memoized so the identity holds *within* a round; a fresh identity is
   // precisely what starts the next one.
+  const question = asked[round];
   const current = useMemo(
-    () => (step && !satisfied ? drillRoundAt(step.drill, round) : null),
-    [step, round, satisfied],
+    () => (step && question !== undefined ? drillRoundAt(step.drill, question) : null),
+    // `round` too: a question asked twice running is a new round each time.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [step, question, round],
   );
+  const repeating = step !== null && round >= step.rounds;
 
-  const play = useExercise(current?.spec ?? null);
+  const play = useExercise(current?.spec ?? null, undefined, {
+    patience: round === 0 ? FIND_PATIENCE : NEXT_ROUND_PATIENCE,
+  });
 
   // Mark the round answered in render, so the readout ticks on the same frame
   // the note lands. Advancing happens later — see below.
   const holding = scored === round && !satisfied;
-  if (play.progress.satisfied && !satisfied && scored !== round) setScored(round);
+  if (play.progress.satisfied && !satisfied && scored !== round) {
+    setScored(round);
+    // Once, not until it is clean: a drill has to end.
+    if (play.state.slips > 0 && !repeating && question !== undefined) {
+      setAsked([...asked, question]);
+    }
+  }
 
   // Hold the answer on screen before moving on. Advancing straight away — as
   // this did — replaced the question in the same render that satisfied it, so
@@ -78,5 +113,6 @@ export function useDrill(step: DrillStep | null): DrillSession {
     progress: step
       ? { done: Math.min(round + (holding ? 1 : 0), total), total, satisfied }
       : IDLE_PROGRESS,
+    repeating: repeating && !satisfied,
   };
 }

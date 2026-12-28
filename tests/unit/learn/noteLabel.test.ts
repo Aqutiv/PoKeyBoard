@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { noteLabel } from '@/features/learn/noteLabel';
+import { noteLabel, playedKeyLabel } from '@/features/learn/noteLabel';
 
 const SHARPS = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 const FLATS = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'];
@@ -46,5 +46,28 @@ describe('noteLabel', () => {
     expect(noteLabel(61, 'flat')).toBe('D♭');
     // Octave never leaks into the label.
     expect(noteLabel(72)).toBe(noteLabel(60));
+  });
+});
+
+describe('playedKeyLabel', () => {
+  const blackKeys = (fifths?: number) =>
+    [61, 63, 66, 68, 70].map((midi) => playedKeyLabel(midi, fifths));
+
+  it('gives a black key its usual name when the music has few accidentals', () => {
+    const usual = ['C♯', 'E♭', 'F♯', 'A♭', 'B♭'];
+    expect(blackKeys()).toEqual(usual);
+    // D minor's one flat: its C sharp must not turn into a D flat.
+    expect(blackKeys(-1)).toEqual(usual);
+    expect(blackKeys(1)).toEqual(usual);
+  });
+
+  it('follows the signature once it leans one way', () => {
+    expect(blackKeys(2)).toEqual(['C♯', 'D♯', 'F♯', 'G♯', 'A♯']);
+    expect(blackKeys(-3)).toEqual(['D♭', 'E♭', 'G♭', 'A♭', 'B♭']);
+  });
+
+  it('names a white key by its letter', () => {
+    expect(playedKeyLabel(64)).toBe('E');
+    expect(playedKeyLabel(64, -3)).toBe('E');
   });
 });

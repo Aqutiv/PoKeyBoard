@@ -110,12 +110,20 @@ export interface ExerciseState {
   /** `playAlong` only. */
   along: AlongRun | null;
   /**
-   * `playAlong` only: the last press that counted for nothing, kept until the
-   * next press. The keyboard marks it, so a wrong note reads as wrong rather
-   * than as silence — held in state rather than on a timer, which keeps the
-   * reducer pure and still leaves a mouse click's mark on screen.
+   * The last press, when it was a wrong key, kept until the next press. The
+   * keyboard marks it, so a wrong note reads as wrong rather than as silence —
+   * held in state rather than on a timer, which keeps the reducer pure and
+   * still leaves a mouse click's mark on screen.
    */
   wrongMidi: number | null;
+  /** That wrong key was the right letter, in another octave than the one due. */
+  wrongOctave: boolean;
+  /** Wrong keys pressed since the exercise began. */
+  slips: number;
+  /** Wrong keys pressed since it last got further on: how stuck the player is. */
+  stuck: number;
+  /** A key has been pressed at all: until then the player may still be reading. */
+  started: boolean;
   satisfied: boolean;
 }
 
@@ -138,6 +146,10 @@ export function initExercise(): ExerciseState {
     rhythm: null,
     along: null,
     wrongMidi: null,
+    wrongOctave: false,
+    slips: 0,
+    stuck: 0,
+    started: false,
     satisfied: false,
   };
 }
@@ -155,12 +167,36 @@ export function reduceExercise(
   input: ExerciseInput,
 ): ExerciseState {
   if (state.satisfied) return state;
+  const { next, wrong } = advance(spec, state, input);
+  const stuck = doneFor(spec, next) > doneFor(spec, state) ? 0 : state.stuck;
+  // A release leaves the mark alone; only the next press replaces it.
+  if (input.kind !== 'press') return stuck === next.stuck ? next : { ...next, stuck };
+  return {
+    ...next,
+    wrongMidi: wrong ? input.midi : null,
+    wrongOctave: wrong && dueLetters(spec, state).includes(pitchClassOf(input.midi)),
+    slips: state.slips + (wrong ? 1 : 0),
+    stuck: wrong ? stuck + 1 : stuck,
+    started: true,
+  };
+}
+
+interface Advanced {
+  next: ExerciseState;
+  /** The press was a key the exercise did not ask for. */
+  wrong: boolean;
+}
+
+function advance(spec: ExerciseSpec, state: ExerciseState, input: ExerciseInput): Advanced {
   if (input.kind === 'pedal') {
     // A pedal is not a key: only a line that asks for pedal changes listens,
     // and to it a press is what completes the moment waiting on one.
-    if (spec.kind !== 'playAlong' || !spec.pedal) return state;
+    if (spec.kind !== 'playAlong' || !spec.pedal) return { next: state, wrong: false };
     const run = pedalAlong(state.along ?? AT_START, input.down);
-    return { ...state, along: run, satisfied: run.index >= goalTotal(spec) };
+    return {
+      next: { ...state, along: run, satisfied: run.index >= goalTotal(spec) },
+      wrong: false,
+    };
   }
 
   if (spec.kind === 'rhythm') {
@@ -168,29 +204,34 @@ export function reduceExercise(
     // bar you are — the same reason `sequence` ignores them. `onsets` is left
     // untouched rather than cloned, since nothing here reads it.
     const rhythm = input.kind === 'press' ? advanceRhythm(spec, state.rhythm, input) : state.rhythm;
-    return { ...state, rhythm, satisfied: (rhythm?.hits ?? 0) >= goalTotal(spec) };
+    return {
+      next: { ...state, rhythm, satisfied: (rhythm?.hits ?? 0) >= goalTotal(spec) },
+      wrong: input.kind === 'press' && isWrongKey(spec, state, input.midi),
+    };
   }
 
   const onsets = new Map(state.onsets);
-  if (input.kind === 'press') onsets.set(input.midi, input.atMs);
+  if (input.kind === 'press') {
+    // Taken out first, so the map runs from the oldest press to the newest.
+    onsets.delete(input.midi);
+    onsets.set(input.midi, input.atMs);
+  }
 
   if (spec.kind === 'playAlong') {
     const { run, wrong } = advanceAlong(spec, state.along ?? AT_START, input, onsets);
     return {
-      ...state,
-      along: run,
-      onsets,
-      // A release leaves the mark alone; only the next press replaces it.
-      wrongMidi: input.kind === 'press' ? (wrong ? input.midi : null) : state.wrongMidi,
-      satisfied: run.index >= goalTotal(spec),
+      next: { ...state, along: run, onsets, satisfied: run.index >= goalTotal(spec) },
+      wrong,
     };
   }
+
+  const wrong = input.kind === 'press' && isWrongKey(spec, state, input.midi);
 
   if (spec.kind === 'sequence') {
     // Order is a story about onsets; releasing a key says nothing about where
     // in the line you are.
     const run = input.kind === 'press' ? advanceRun(spec, state.run, input.midi) : state.run;
-    return { ...state, run, onsets, satisfied: run.length >= goalTotal(spec) };
+    return { next: { ...state, run, onsets, satisfied: run.length >= goalTotal(spec) }, wrong };
   }
 
   if (spec.kind === 'chord') {
@@ -200,12 +241,107 @@ export function reduceExercise(
     const candidate = candidateSet(input, onsets, spec.together);
     const credited = bestTriad(candidate, spec.chord);
     const exact = credited.size === 3 && candidate.size === 3;
-    return { ...state, credited, onsets, satisfied: exact };
+    return { next: { ...state, credited, onsets, satisfied: exact }, wrong };
   }
 
-  const candidate = candidateSet(input, onsets, togethernessOf(spec));
+  const candidate =
+    spec.kind === 'interval' && !spec.together
+      ? newestPair(onsets)
+      : candidateSet(input, onsets, togethernessOf(spec));
   const credited = creditFrom(spec, candidate);
-  return { ...state, credited, onsets, satisfied: credited.size >= goalTotal(spec) };
+  return {
+    next: { ...state, credited, onsets, satisfied: credited.size >= goalTotal(spec) },
+    wrong,
+  };
+}
+
+/**
+ * Whether a key pressed now is one the exercise never asked for.
+ *
+ * Only what is certainly wrong: a step that takes any key marks none, and the
+ * first of "any two touching keys" is as good as any other. `playAlong`
+ * answers for itself, as the line it walks decides. A switch, so a new kind
+ * has to say which of its keys are wrong.
+ */
+function isWrongKey(
+  spec: Exclude<ExerciseSpec, { kind: 'playAlong' }>,
+  state: ExerciseState,
+  midi: number,
+): boolean {
+  const pitchClass = pitchClassOf(midi);
+  switch (spec.kind) {
+    case 'distinctKeys':
+    case 'risingLeap':
+      return false;
+    case 'pitchClass':
+      return pitchClass !== spec.pitchClass;
+    case 'exactKeys':
+      return !spec.midis.includes(midi);
+    case 'interval':
+      return (
+        spec.lowerPitchClass !== undefined &&
+        pitchClass !== spec.lowerPitchClass &&
+        pitchClass !== pitchClassOf(spec.lowerPitchClass + spec.semitones)
+      );
+    case 'blackKeyGroup':
+      return !groupMembers(blackGroupRootPitchClass(spec.size), spec.size).includes(pitchClass);
+    case 'sequence':
+      return !fitsNext(spec, state.run, midi);
+    case 'rhythm':
+      return spec.midi !== undefined && midi !== spec.midi;
+    case 'chord':
+      return !triadMidis(spec.chord.root, spec.chord.quality)
+        .map(pitchClassOf)
+        .includes(pitchClass);
+  }
+}
+
+/**
+ * The letters due now, as pitch classes, where the octave matters too: a wrong
+ * key of one of them is a right letter in the wrong place.
+ */
+function dueLetters(spec: ExerciseSpec, state: ExerciseState): readonly number[] {
+  switch (spec.kind) {
+    case 'exactKeys':
+      return spec.midis.filter((midi) => !state.credited.has(midi)).map(pitchClassOf);
+    case 'playAlong':
+      return remainingAlong(spec, state).map(pitchClassOf);
+    case 'sequence': {
+      const expected = spec.pitchClasses[state.run.length];
+      return expected === undefined ? [] : [expected];
+    }
+    case 'rhythm':
+      return spec.midi === undefined ? [] : [pitchClassOf(spec.midi)];
+    case 'distinctKeys':
+    case 'risingLeap':
+    case 'pitchClass':
+    case 'interval':
+    case 'blackKeyGroup':
+    case 'chord':
+      return [];
+  }
+}
+
+/**
+ * Whether the exercise asks for keys in one octave and no other, so its next
+ * key is worth lighting on a light-up keyboard even while the screen shows
+ * another stretch of the piano.
+ */
+export function isOctavePinned(spec: ExerciseSpec): boolean {
+  switch (spec.kind) {
+    case 'exactKeys':
+    case 'playAlong':
+    case 'rhythm':
+      return true;
+    case 'distinctKeys':
+    case 'risingLeap':
+    case 'pitchClass':
+    case 'interval':
+    case 'blackKeyGroup':
+    case 'sequence':
+    case 'chord':
+      return false;
+  }
 }
 
 export function progressOf(spec: ExerciseSpec, state: ExerciseState): ExerciseProgress {
@@ -752,6 +888,15 @@ function candidateSet(
     for (const [midi, at] of onsets) if (newest - at <= windowMs) out.add(midi);
   }
   return out;
+}
+
+/**
+ * The two keys pressed last, in either order. An interval played one key after
+ * the other is judged on these alone: out of every key pressed since the step
+ * opened, some two would soon be the right distance apart by accident.
+ */
+function newestPair(onsets: ReadonlyMap<number, number>): ReadonlySet<number> {
+  return new Set([...onsets.keys()].slice(-2));
 }
 
 function creditFrom(spec: UnorderedSpec, candidate: ReadonlySet<number>): ReadonlySet<number> {
