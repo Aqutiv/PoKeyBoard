@@ -225,6 +225,22 @@ test.describe('chapter runner', () => {
     await expect(nextButton(page)).toBeDisabled();
   });
 
+  test('Listen lights the keys it plays, and leaving the step puts them out', async ({ page }) => {
+    await openChapterAt(page, 'Your First Melody', 'firstMelody', 3);
+    const lit = page.locator('.learn-runner__keyboard .piano-key[data-playback]');
+    await expect(lit).toHaveCount(0);
+    await page.getByRole('button', { name: 'Listen' }).click();
+    // The tune opens E, E, F: two keys, one after the other.
+    await expect(lit).toHaveAccessibleName(/E4/);
+    await expect(lit).toHaveAccessibleName(/F4/);
+    // Heard and seen, but not played by anyone.
+    await expect(progressLine(page)).toHaveText('0 of 14');
+
+    await page.getByRole('button', { name: 'Back' }).click();
+    await expect(lit).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Listen' })).toBeEnabled();
+  });
+
   test('accepts a rising leap of at least an octave', async ({ page }) => {
     await openChapterOne(page);
     for (const code of ['KeyA', 'KeyS', 'KeyD']) await playKey(page, code);
@@ -1222,6 +1238,18 @@ test.describe('chapter nine', () => {
     await hear.click();
     // Held while the chord sounds, so presses cannot stack copies of it.
     await expect(hear).toBeDisabled();
+    // Dark all the while, or the lit keys would be the answer.
+    expect(
+      await page.evaluate(async () => {
+        let lit = 0;
+        const end = performance.now() + 700;
+        while (performance.now() < end) {
+          lit = Math.max(lit, document.querySelectorAll('.piano-key[data-playback]').length);
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        }
+        return lit;
+      }),
+    ).toBe(0);
 
     await answer('Minor').click();
     await expect(page.getByText('That one was major.')).toBeVisible();

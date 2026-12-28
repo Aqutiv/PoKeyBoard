@@ -2,10 +2,12 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { audioEngine } from '@/audio/AudioEngine';
 import { __resetForTests as resetRange } from '@/audio/playableRange';
+import type { KeyCue } from '@/domain/hands';
 import { createEmptyTake } from '@/domain/noteEvents';
 import type { NoteEvent } from '@/domain/takeTypes';
 import { keyShade } from '@/features/keyboard/keyShading';
 import { PianoKeyboard } from '@/features/keyboard/PianoKeyboard';
+import { getScreenCues } from '@/features/keyboard/screenCues';
 import type { TransportState } from '@/features/transport/transportMachine';
 import { en } from '@/i18n/en';
 import { I18nContext } from '@/i18n/i18nContext';
@@ -229,6 +231,41 @@ describe('how deep the keys are lit', () => {
     hold();
     expect(liveShade(key('C4'))).toBe('');
     expect(takeShade(key('C4'))).toBe(keyShade(0.6, true));
+  });
+});
+
+describe('the keys a lesson’s demo plays', () => {
+  const show = (cues: ReadonlyMap<number, KeyCue> | null) => (
+    <I18nContext.Provider value={{ language: 'en', locale: 'en', m: en }}>
+      <PianoKeyboard anchorMidi={60} demoCues={cues} />
+    </I18nContext.Provider>
+  );
+
+  it('light as a take’s do, and read as pressed, until the demo moves on', () => {
+    const { rerender } = render(show(new Map([[60, { hand: 'left', velocity: 0.6 }]])));
+    expect(key('C4').dataset.playback).toBe('left');
+    expect(takeShade(key('C4'))).toBe(keyShade(0.6, true));
+    expect(key('C4').getAttribute('aria-pressed')).toBe('true');
+    expect(getScreenCues().played?.has(60)).toBe(true);
+
+    rerender(show(new Map()));
+    expect(key('C4').dataset.playback).toBeUndefined();
+    expect(takeShade(key('C4'))).toBe('');
+    expect(key('C4').getAttribute('aria-pressed')).toBe('false');
+    // Between two notes a demo is still playing; over, it is not.
+    expect(getScreenCues().played?.size).toBe(0);
+    rerender(show(null));
+    expect(getScreenCues().played).toBeNull();
+  });
+
+  it('glow at the edge they are past, when the bed does not reach them', () => {
+    const bed = () => document.querySelector<HTMLElement>('.piano__keys')!.dataset;
+    const { rerender } = render(show(new Map([[36, { hand: 'left', velocity: 0.6 }]])));
+    expect(bed().offscreenLow).toBe('');
+    expect(bed().offscreenHigh).toBeUndefined();
+    rerender(show(new Map([[108, { hand: 'right', velocity: 0.6 }]])));
+    expect(bed().offscreenLow).toBeUndefined();
+    expect(bed().offscreenHigh).toBe('');
   });
 });
 

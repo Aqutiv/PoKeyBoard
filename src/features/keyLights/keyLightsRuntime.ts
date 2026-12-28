@@ -6,8 +6,8 @@ import { practiceHandFor } from '@/features/transport/modes';
 import { transportController } from '@/features/transport/transportController';
 import { useSettingsStore } from '@/state/useSettingsStore';
 import { useTakeStore } from '@/state/useTakeStore';
-import type { KeyLightScene } from './keyLightModel';
-import { KeyLightsController } from './keyLightsController';
+import { NO_KEYS } from '@/features/keyboard/playbackCues';
+import { KeyLightsController, type KeyLightExtras } from './keyLightsController';
 import { watchLightLinks } from './lightLinks';
 import { comingNotes, holdTargetHands } from './practiceLights';
 
@@ -16,10 +16,10 @@ const NOT_COMING: ReadonlyMap<number, Hand> = new Map();
 /**
  * Beyond the take: the keys a hold waits for, in their hands (read from the
  * transport itself, so they light on any tab), the keys a lesson asks for or
- * pictures and the wrong ones (as the screen marks them), and, while a hand
- * is practised, its next notes.
+ * pictures, the wrong ones and those its demo plays (as the screen marks
+ * them), and, while a hand is practised, its next notes.
  */
-function practiceScene(): Pick<KeyLightScene, 'targets' | 'wrong' | 'coming' | 'faint'> {
+function practiceScene(): KeyLightExtras {
   const screen = getScreenCues();
   const notes = useTakeStore.getState().take.notes;
   const state = transportController.getState();
@@ -28,8 +28,13 @@ function practiceScene(): Pick<KeyLightScene, 'targets' | 'wrong' | 'coming' | '
   const hand = practiceHandFor(useSettingsStore.getState().playbackMode);
 
   const targets = new Map<number, Hand | null>();
-  for (const midi of screen.pictured) targets.set(midi, null);
-  for (const midi of screen.targets) targets.set(midi, null);
+  // A demo's keys light in much the same gold as a lesson's marks, so for as
+  // long as it plays the marks step back: a scale pictured whole would
+  // otherwise hide the very note being played.
+  const demoPlays = screen.played !== null;
+  const marked = [...screen.pictured, ...screen.targets];
+  if (!demoPlays) for (const midi of marked) targets.set(midi, null);
+  const faint = demoPlays ? new Set([...marked, ...screen.picturedSecond]) : screen.picturedSecond;
   if (hand !== null) {
     for (const [midi, from] of holdTargetHands(notes, held, playheadMs, hand)) {
       targets.set(midi, from);
@@ -48,7 +53,7 @@ function practiceScene(): Pick<KeyLightScene, 'targets' | 'wrong' | 'coming' | '
         waitMs: transportController.countInRemainingMs(),
       })
     : NOT_COMING;
-  return { targets, wrong: screen.wrong, coming, faint: screen.picturedSecond };
+  return { targets, wrong: screen.wrong, coming, faint, played: screen.played ?? NO_KEYS };
 }
 
 function listen(target: EventTarget, type: string, listener: () => void): () => void {

@@ -6,9 +6,9 @@ import {
   BUTTON_REPAINT_MS,
   KeyLightsController,
   RETRY_AFTER_FAILURE_MS,
+  type KeyLightExtras,
   type KeyLightsDeps,
 } from '@/features/keyLights/keyLightsController';
-import type { KeyLightScene } from '@/features/keyLights/keyLightModel';
 import {
   COMING_LEVEL,
   dimLight,
@@ -129,7 +129,7 @@ function controller(): KeyLightsController {
   return new KeyLightsController(deps);
 }
 
-let scenery: Pick<KeyLightScene, 'targets' | 'wrong' | 'coming' | 'faint'>;
+let scenery: KeyLightExtras;
 let extrasChanged: () => void = () => undefined;
 
 /** Connects `link`, lets the startup run, and clears what it sent. */
@@ -147,7 +147,13 @@ beforeEach(() => {
   enabled = true;
   hidden = false;
   frames = null;
-  scenery = { targets: new Map(), wrong: new Set(), coming: new Map(), faint: new Set() };
+  scenery = {
+    targets: new Map(),
+    wrong: new Set(),
+    coming: new Map(),
+    faint: new Set(),
+    played: new Map(),
+  };
   stop = controller().start();
 });
 
@@ -333,6 +339,7 @@ describe('KeyLightsController', () => {
       wrong: new Set([64]),
       coming: new Map([[65, 'right' as const]]),
       faint: new Set([67]),
+      played: new Map([[69, { hand: 'left' as const, velocity: 1 }]]),
     };
     extrasChanged();
     await vi.advanceTimersByTimeAsync(50);
@@ -344,6 +351,7 @@ describe('KeyLightsController', () => {
           { key: 16, colour: ledColour(LIGHT_COLOURS.wrong) },
           { key: 17, colour: dimLight(LIGHT_COLOURS.right, COMING_LEVEL) },
           { key: 19, colour: dimLight(LIGHT_COLOURS.target, COMING_LEVEL) },
+          { key: 21, colour: handLight('left', 1, true) },
         ]),
       ),
     );
