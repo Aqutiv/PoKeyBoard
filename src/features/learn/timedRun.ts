@@ -142,12 +142,14 @@ export function pressTimed(
   if (onTheBar && !goesOn && ((next.over && !next.passed) || (left && !due))) {
     return { run: entered, wrong: false, offBeat: false };
   }
-  // A line of one key cannot be played on the wrong one: that key between its
-  // beats is a stray, not a mistake of pitch.
-  const onlyKey = line.notes.every((note) => note.midi === key);
+  // The key the line is waiting for, played long before its beat, is a stray
+  // and not a mistake of pitch. On a line of one key that is any time at all.
+  const awaited =
+    line.notes.every((note) => note.midi === key) ||
+    dueNotes(line, next).some((note) => note.midi === key);
   return {
     run: { ...next, again: goesOnAgain ? again : onTheBar && left ? entered : null },
-    wrong: !due && !onlyKey,
+    wrong: !due && !awaited,
     offBeat: false,
   };
 }

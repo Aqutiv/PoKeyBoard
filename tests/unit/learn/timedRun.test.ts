@@ -109,6 +109,17 @@ describe('a line played with the click', () => {
     expect(run?.passed).toBe(true);
   });
 
+  it('does not mark the key it is waiting for, however early it comes', () => {
+    // The E due on beat 2, struck on beat 1.3: too early to be that note.
+    const { run, wrong } = play(TEN, [
+      ...ON_THE_BEAT.slice(0, 2),
+      [E4, 1.3],
+      ...ON_THE_BEAT.slice(2),
+    ]);
+    expect(wrong).toEqual([]);
+    expect(run?.tally).toEqual(tally({ stray: 1 }));
+  });
+
   it('tells every note of a line dragged behind the click that it was late', () => {
     const { run } = play(
       TEN,
