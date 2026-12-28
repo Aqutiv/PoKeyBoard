@@ -875,6 +875,14 @@ describe('playAlong', () => {
       expect(run(TIMED, late).wrongMidi).toBe(F4);
     });
 
+    it('does not call the right key at the wrong time a wrong octave', () => {
+      const late = timedTaps([E4, 0], [E4, 1], [F4, 3]);
+      expect(run(TIMED, late).wrongOctave).toBe(false);
+      expect(run(TIMED, timedTaps([E4, 1.5])).wrongOctave).toBe(false);
+      // The same letter an octave up still is one.
+      expect(run(TIMED, timedTaps([E4 + 12, 0])).wrongOctave).toBe(true);
+    });
+
     it('drops the attempt on a wrong note on the beat', () => {
       expect(progress(TIMED, timedTaps([E4, 0], [E4, 1], [D4, 2]))).toBe('0/6');
     });

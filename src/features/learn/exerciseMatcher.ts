@@ -174,7 +174,7 @@ export function reduceExercise(
   return {
     ...next,
     wrongMidi: wrong ? input.midi : null,
-    wrongOctave: wrong && dueLetters(spec, state).includes(pitchClassOf(input.midi)),
+    wrongOctave: wrong && isOctaveSlip(spec, state, input.midi),
     slips: state.slips + (wrong ? 1 : 0),
     stuck: wrong ? stuck + 1 : stuck,
     started: true,
@@ -294,6 +294,15 @@ function isWrongKey(
         .map(pitchClassOf)
         .includes(pitchClass);
   }
+}
+
+/**
+ * Whether a wrong key is a right letter in the wrong place. The very key that
+ * is due never is: with the click, it was only played at the wrong time.
+ */
+function isOctaveSlip(spec: ExerciseSpec, state: ExerciseState, midi: number): boolean {
+  if (spec.kind === 'playAlong' && remainingAlong(spec, state).includes(midi)) return false;
+  return dueLetters(spec, state).includes(pitchClassOf(midi));
 }
 
 /**
