@@ -11,21 +11,24 @@ Each key shows one colour. The colours are the dark theme's key colours (`src/th
 squared for LEDs (`src/features/keyLights/ledColours.ts`). When several of these apply, the one
 higher in the list wins (`keyLightModel.ts`), as on screen:
 
-| State                                                                | Key light                                                                                         |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Wrong key (practice, Learn)                                          | Red, while it flashes on screen                                                                   |
-| Held on screen, the computer keyboard or a game controller           | Gold, brighter for a harder press                                                                 |
-| Played by the take, or by a lesson's Listen or "Show me"             | Its hand's colour (right gold, left orange), dimmer for a softer note when velocity shading is on |
-| Waited for by a Wait-for-me hold                                     | Its note's hand colour, full                                                                      |
-| Asked for by a lesson hint, or marked on a lesson's keyboard picture | Accent gold, full                                                                                 |
-| The practised hand's next chord (Wait for me, Keep time)             | Its hand colour, dim (LED level 40), within 2 s of being due (wrapping round an A–B loop)         |
-| Marked second on a lesson's keyboard picture                         | Accent gold, dim (LED level 40)                                                                   |
-| Anything else                                                        | Dark                                                                                              |
+| State                                                                         | Key light                                                                                         |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Wrong key (practice, Learn)                                                   | Red, for as long as it is red on screen: in Learn, until the next press                           |
+| Held on screen, the computer keyboard or a game controller                    | Gold, brighter for a harder press                                                                 |
+| Played by the take, or by a lesson's Listen or "Show me"                      | Its hand's colour (right gold, left orange), dimmer for a softer note when velocity shading is on |
+| Waited for by a Wait-for-me hold                                              | Its note's hand colour, full                                                                      |
+| Asked for by a lesson's guide light, or marked on a lesson's keyboard picture | Accent gold, full                                                                                 |
+| The practised hand's next chord (Wait for me, Keep time)                      | Its hand colour, dim (LED level 40), within 2 s of being due (wrapping round an A–B loop)         |
+| Marked second on a lesson's keyboard picture                                  | Accent gold, dim (LED level 40)                                                                   |
+| Anything else                                                                 | Dark                                                                                              |
 
 Hold targets are read from the transport itself, so they light on any tab. Lesson hints, wrong
 keys and a lesson picture's marks (the "Which key is this?" quiz, a chapter's illustration) are
-what the screen marks (`src/features/keyboard/screenCues.ts`). Learn keeps its own hint timing: a
-key lights when the lesson shows its hint, not before.
+what the screen marks (`src/features/keyboard/screenCues.ts`). A lesson
+lights the next key only when the player is stuck, on screen and here at the same moment: after
+one wrong key or 5 s in a line to play, two wrong keys or 10 s where finding the key is the
+point, and 15 s before the first press (`useExercise.ts`). It goes out once that key is played.
+A key in one octave only is lit here even while the screen shows another stretch of the piano.
 
 While a lesson's demo plays, its marks step back to dim, so the key being played stands out from
 the scale pictured around it. An ear quiz lights nothing as it plays.

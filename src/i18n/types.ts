@@ -487,6 +487,12 @@ export interface Messages {
     stepOf: (p: { step: number; steps: number }) => string;
     progress: (p: { done: number; total: number }) => string;
     exerciseDone: string;
+    /** A key the exercise did not ask for, named. */
+    wrongKey: (p: { note: string }) => string;
+    /** The right letter, but not the key asked for. */
+    wrongOctave: string;
+    /** A drill asking its slipped rounds a second time. */
+    drillAgain: string;
     listen: string;
     showMe: string;
     skipStep: string;

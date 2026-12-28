@@ -169,10 +169,6 @@ describe('useDrill against live input', () => {
     const play = stubEngine();
     const { result } = renderHook(() => useDrill(readingStep));
 
-    // A key that is not the one asked for changes nothing.
-    play(asked(result.current.spec) + 1);
-    expect(result.current.progress.done).toBe(0);
-
     for (let round = 0; round < 5; round += 1) {
       play(asked(result.current.spec));
       expect(result.current.progress.done, `round ${round}`).toBe(round + 1);
@@ -181,6 +177,50 @@ describe('useDrill against live input', () => {
 
     expect(result.current.progress.satisfied).toBe(true);
     expect(result.current.spec).toBeNull();
+  });
+
+  it('asks a round that slipped once more, after the rest', () => {
+    const play = stubEngine();
+    const { result } = renderHook(() => useDrill(readingStep));
+    const slipped = asked(result.current.spec);
+
+    // A key that is not the one asked for scores nothing, and costs a round.
+    play(slipped + 1);
+    expect(result.current.progress).toMatchObject({ done: 0, total: 5 });
+    play(slipped);
+    expect(result.current.progress).toMatchObject({ done: 1, total: 6 });
+
+    for (let round = 1; round < 5; round += 1) {
+      act(() => void vi.advanceTimersByTime(500));
+      expect(result.current.repeating).toBe(false);
+      play(asked(result.current.spec));
+    }
+    act(() => void vi.advanceTimersByTime(500));
+    expect(result.current.repeating).toBe(true);
+    expect(asked(result.current.spec)).toBe(slipped);
+
+    // Slipping again does not ask it for ever.
+    play(slipped + 1);
+    play(slipped);
+    act(() => void vi.advanceTimersByTime(500));
+    expect(result.current.progress).toMatchObject({ done: 6, total: 6, satisfied: true });
+    expect(result.current.repeating).toBe(false);
+  });
+
+  it('asks again even when the slip was in the very last round', () => {
+    const play = stubEngine();
+    const oneRound: DrillStep = { ...readingStep, rounds: 1 };
+    const { result } = renderHook(() => useDrill(oneRound));
+    const only = asked(result.current.spec);
+    play(only + 1);
+    play(only);
+    act(() => void vi.advanceTimersByTime(500));
+    // The same question twice running is still a new round, starting clean.
+    expect(asked(result.current.spec)).toBe(only);
+    expect(result.current.play.progress.satisfied).toBe(false);
+    play(only);
+    act(() => void vi.advanceTimersByTime(500));
+    expect(result.current.progress.satisfied).toBe(true);
   });
 
   it('does not accept the right note in the wrong octave', () => {

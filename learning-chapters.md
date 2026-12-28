@@ -199,6 +199,11 @@ round meant the moment being celebrated never painted — the note just found
 never got to light up. The readout ticks immediately, so the confirmation is
 instant and only the question waits.
 
+A round with a **wrong key** in it is asked once more after the rest, under
+"Once more, for the ones that slipped." The right key always counts, even
+straight after a wrong one, so nobody is held up; but pressing every key until
+one works doubles the drill instead of finishing it.
+
 Both `quiz` and `drill` render inline in the chapter card, never as a dialog —
 see the `aria-modal` constraint below. Either can ask its question with a
 **staff** rather than a keyboard: `readNote` on a quiz, `readNote` on a drill
@@ -266,6 +271,20 @@ matcher does: a demo is never the user playing. `QuizPanel` deliberately does
 _not_ pass it: in "which note is this?" the stave is the question and the answer
 is a letter button, so lighting the played head would let the quiz be
 brute-forced on the keyboard.
+
+A **wrong key** is marked red and named ("That was E.") in every step where a
+key can be wrong. `isWrongKey` in `exerciseMatcher.ts` says which are, in one
+exhaustive switch; a step that takes any key never marks one. It names the key
+as the music there would spell it (`playedKeyLabel`), and says so when it was
+the right letter in another octave.
+
+The next key **lights as a guide** only when the player is stuck, and goes out
+once it is played, so the page stays the thing being read. `guidePatienceFor`
+in `useExercise.ts` decides when: one wrong key or 5 s without progress in a
+line to play; two wrong keys or 10 s where finding the key is the point; and
+15 s before the first press, since reading the step is not being stuck.
+Listening to a demo stops the clock. "Show me" still lights the whole step, or
+the one round it was pressed in.
 
 A **demo lights what it plays**. Listen and "Show me" go through `playDemo`,
 whose notes `useDemoLights` reads against the audio clock: each key lights on

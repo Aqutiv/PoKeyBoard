@@ -364,6 +364,17 @@
   color: var(--accent-strong);
 }
 
+.learn-exercise__wrong {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--record);
+}
+
+.learn-exercise__wrong:empty {
+  display: none;
+}
+
 .learn-exercise__shift {
   margin: 6px 0 0;
   font-size: 13px;
