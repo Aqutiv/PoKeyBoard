@@ -165,8 +165,8 @@ Four step kinds (`src/features/learn/types.ts`):
   climbing one octave and asks "natural, harmonic or melodic?". What they play
   is **heard, never drawn**: on a staff it could be told apart by counting. A
   "Hear it" button plays it through the runner's own demo lock (`playDemo`),
-  shared with Listen and "Show me", because a scheduled note cannot be
-  unscheduled, and a round takes no answer until its sound has been played.
+  shared with Listen and "Show me", so presses never stack copies of a sound,
+  and a round takes no answer until its sound has been played.
   `keySignature` draws a signature and nothing else, and asks for its major
   key. Answers are ids (`QuizChoice`: a pitch class, a quality or a form) and
   the panel turns them into words — a key by its home note's pitch class, with
@@ -261,11 +261,21 @@ did this performance leave over" and a worked example is not a performance.
 A written note **lights up while the user holds that key**: `ScoreRenderInput`
 takes an optional `litMidis`, and `ChapterRunner` feeds it `useLiveActiveNotes()`
 — the same hook `PianoKeyboard` lights its own keys from, so the stave and the
-keyboard under it agree by construction. It excludes scheduled playback, so a
-Listen demo lights nothing, matching the matcher. `QuizPanel` deliberately does
+keyboard under it agree by construction. It excludes scheduled playback, as the
+matcher does: a demo is never the user playing. `QuizPanel` deliberately does
 _not_ pass it: in "which note is this?" the stave is the question and the answer
 is a letter button, so lighting the played head would let the quiz be
 brute-forced on the keyboard.
+
+A **demo lights what it plays**. Listen and "Show me" go through `playDemo`,
+whose notes `useDemoLights` reads against the audio clock: each key lights on
+the keyboard as it sounds, in the hand that plays it, as a take's do on Play,
+and on a light-up keyboard with it (`screenCues.ts`). The heads light on the
+staff too when the demo plays the very phrase drawn there. A key struck twice
+running goes dark for a moment between (`RESTRIKE_GAP_MS`), or two notes would
+read as one. An ear quiz's Hear it goes the same way but lights nothing: the
+lit keys would be the answer. A demo belongs to its step, so leaving calls off
+the notes still to come.
 
 Note labels come from `noteLabel(midiOrPitchClass, spelling)`
 (`src/features/learn/noteLabel.ts`), which wraps the notation engine's own

@@ -1,4 +1,5 @@
 import type { InputNoteEvent } from '@/audio/AudioEngine';
+import type { KeyCue } from '@/domain/hands';
 import type { NoteEvent } from '@/domain/takeTypes';
 import { cuesMove, NO_KEYS, takeCuesAt } from '@/features/keyboard/playbackCues';
 import { SoundingNotes } from '@/features/keyboard/soundingNotes';
@@ -32,6 +33,17 @@ export const RETRY_AFTER_FAILURE_MS = 1000;
  */
 export const LIGHT_LEAD_MS = 0;
 
+/** What the screen's keyboard shows beyond the take. */
+export interface KeyLightExtras extends Pick<
+  KeyLightScene,
+  'targets' | 'wrong' | 'coming' | 'faint'
+> {
+  /** The keys a lesson's demo is playing, lit as the take's are. */
+  readonly played: ReadonlyMap<number, KeyCue>;
+}
+
+const NO_EXTRAS: KeyLightExtras = { ...EMPTY_SCENE, played: NO_KEYS };
+
 /** What the lights read from the rest of the app; the runtime wires the real ones. */
 export interface KeyLightsDeps {
   now(): number;
@@ -60,9 +72,10 @@ export interface KeyLightsDeps {
   subscribePageHide(listener: () => void): () => void;
   /**
    * What the screen's keyboard asks for beyond the take: keys waited for, wrong
-   * keys, notes coming. Empty until the practice and lesson lights fill it.
+   * keys, notes coming, a demo playing. Empty until the practice and lesson
+   * lights fill it.
    */
-  extras?(): Pick<KeyLightScene, 'targets' | 'wrong' | 'coming' | 'faint'>;
+  extras?(): KeyLightExtras;
   subscribeExtras?(listener: () => void): () => void;
 }
 
@@ -163,18 +176,18 @@ export class KeyLightsController {
     // A take playing on behind a hidden page still lights the keys under the
     // player's hands; anything else waits for the page to come back.
     const shown = !hidden || (state === 'playing' && deps.backgroundPlayback());
-    const cues = cuesMove(state)
+    const extras = deps.extras?.() ?? NO_EXTRAS;
+    const taken = cuesMove(state)
       ? takeCuesAt(this.sounding, state, deps.notes(), deps.playheadMs() + LIGHT_LEAD_MS)
       : NO_KEYS;
     const held = new Map<number, number>();
     for (const keys of this.held.values()) {
       for (const [midi, velocity] of keys) held.set(midi, Math.max(velocity, held.get(midi) ?? 0));
     }
-    const extras = deps.extras?.() ?? EMPTY_SCENE;
     return {
       shown,
       followsVelocity: deps.followsVelocity(),
-      cues,
+      cues: extras.played.size > 0 ? new Map([...taken, ...extras.played]) : taken,
       held,
       targets: extras.targets,
       wrong: extras.wrong,

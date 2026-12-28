@@ -21,7 +21,7 @@ import { StaffSnippet } from './StaffSnippet';
 import { findLearnChapter } from './chapters';
 import { loadChapterProse } from './content';
 import type { ChapterProse } from './content/types';
-import { playPhrase } from './demo';
+import { playPhrase, stopDemo, type ScheduledDemo } from './demo';
 import { handoffTitle, openHandoff, revealHandoffInLibrary } from './handoff';
 import type { DrillRound } from './drill';
 import { noteLabel } from './noteLabel';
@@ -34,6 +34,7 @@ import {
 } from './exerciseMatcher';
 import { chapterStep, withChapterDone, withChapterStep, type LearnProgress } from './progress';
 import type { LearnChapter, LearnChapterId, LearnPhrase, LearnStep } from './types';
+import { useDemoLights } from './useDemoLights';
 import { useDrill } from './useDrill';
 import { useExercise } from './useExercise';
 import { useLessonClick } from './useLessonClick';
@@ -115,6 +116,8 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   const [range, setRange] = useState<MidiRange>({ lowMidi: 60, highMidi: 72 });
   const [showingHint, setShowingHint] = useState(false);
   const [demoPlaying, setDemoPlaying] = useState(false);
+  /** The demo whose notes light as they sound; null for one only to be heard. */
+  const [shownDemo, setShownDemo] = useState<ScheduledDemo | null>(null);
   const [settledStepId, setSettledStepId] = useState<string | null>(null);
 
   // Playback deliberately survives navigation, so a take can still be running
@@ -179,9 +182,10 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   const drill = useDrill(step?.kind === 'drill' ? step : null);
   // The same hook the piano lights its own keys from, so the stave and the
   // keyboard under it agree by construction rather than by coincidence. It
-  // excludes scheduled playback, so a Listen demo lights nothing — matching
-  // the matcher, which also refuses to credit one.
+  // excludes scheduled playback: a demo lights through `useDemoLights`, apart
+  // from the user's own keys, as the matcher also refuses to credit one.
   const heldMidis = useLiveActiveNotes();
+  const demoLights = useDemoLights(shownDemo);
 
   // Everything that resets when the step changes, adjusted during render
   // rather than in an effect — an effect would paint the new step once with
@@ -189,6 +193,9 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   if (step !== undefined && settledStepId !== step.id) {
     setSettledStepId(step.id);
     setShowingHint(false);
+    // Its sound is called off below, once this step has gone.
+    setDemoPlaying(false);
+    setShownDemo(null);
     // Park the keyboard where the step wants it without touching the persisted
     // Play-tab anchor; the ‹ › shifter still moves this local copy.
     if (step.anchorMidi !== undefined) setAnchorMidi(step.anchorMidi);
@@ -341,11 +348,19 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
 
   const listen = step?.listen;
   const demoTimer = useRef<number | undefined>(undefined);
+  const demoAbort = useRef<AbortController | null>(null);
+  // A demo belongs to its step: leaving calls off what has not sounded yet, and
+  // stops one still loading from starting over the next step.
+  const stepId = step?.id;
   useEffect(
     () => () => {
+      if (!demoAbort.current) return;
+      demoAbort.current.abort();
+      demoAbort.current = null;
       window.clearTimeout(demoTimer.current);
+      stopDemo();
     },
-    [],
+    [stepId],
   );
 
   // Every demo goes through here — a step's Listen, "Show me", and an ear
@@ -353,33 +368,43 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   // Resolves whether the phrase was actually scheduled — an ear quiz counts a
   // round as heard only then, not on the click, since preparing a cold range
   // is async and can fail outright.
+  // `show` lights its keys, and its notes on the staff, as they sound; an ear
+  // quiz says no, since the lights would answer it.
   const playDemo = useCallback(
-    (phrase: LearnPhrase): Promise<boolean> => {
+    (phrase: LearnPhrase, show: boolean): Promise<boolean> => {
       // Guarded here rather than only by the buttons' `disabled`, because the
       // "Show me" hint calls this too.
       if (demoPlaying) return Promise.resolve(false);
       // Claimed before the await, not after it. Preparing a cold range can take
       // seconds, and the button used to stay live for every one of them — each
-      // extra click scheduling another copy over the first. Scheduled notes
-      // cannot be unscheduled, and `allNotesOff` would cut the user's own keys,
-      // so the only defence is not starting the second one.
+      // extra click scheduling another copy over the first.
       setDemoPlaying(true);
       window.clearTimeout(demoTimer.current);
+      const controller = new AbortController();
+      demoAbort.current = controller;
       // Started on the next bar line whenever a click is running, so the demo is
       // heard *against* the beat rather than merely near it. A whole bar of lead
       // is deliberate: it doubles as the count-in.
       const startAt = click.nextBarAudioTime(audioEngine.currentTime + LISTEN_LEAD_S);
-      return playPhrase(phrase, startAt ?? undefined).then(
-        (durationMs) => {
+      return playPhrase(phrase, {
+        startAtAudioTime: startAt ?? undefined,
+        signal: controller.signal,
+      }).then(
+        (demo) => {
+          if (!demo || controller.signal.aborted) return false;
+          if (show) setShownDemo(demo);
           // The button simply waits the phrase out.
-          demoTimer.current = window.setTimeout(() => setDemoPlaying(false), durationMs);
+          demoTimer.current = window.setTimeout(() => {
+            setDemoPlaying(false);
+            setShownDemo(null);
+          }, demo.remainingMs);
           return true;
         },
         (error: unknown) => {
+          console.warn('Learn demo failed to play:', error);
           // Never strand the button: a demo that could not be prepared is a
           // demo that is not playing.
-          console.warn('Learn demo failed to play:', error);
-          setDemoPlaying(false);
+          if (!controller.signal.aborted) setDemoPlaying(false);
           return false;
         },
       );
@@ -388,8 +413,9 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   );
 
   const onListen = useCallback(() => {
-    if (listen) void playDemo(listen);
+    if (listen) void playDemo(listen, true);
   }, [listen, playDemo]);
+  const onHear = useCallback((phrase: LearnPhrase) => playDemo(phrase, false), [playDemo]);
 
   const title = m.learn.chapterTitles[chapterId];
   const text = step ? prose?.[step.id] : undefined;
@@ -397,6 +423,11 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   // A switch, like `canAdvance`: a new kind of picture that nobody taught the
   // runner to draw would otherwise leave its step silently blank.
   const visual = step?.visual;
+  // A demo of the very line on the staff lights it there too, note by note, in
+  // place of the user's own until it is over. One of another phrase — a rhythm
+  // heard on two pitches, say — has no written notes here to light.
+  const staffDemo =
+    visual?.kind === 'staff' && shownDemo?.phrase === visual.phrase ? demoLights : null;
   const picture = ((): ReactNode => {
     switch (visual?.kind) {
       case undefined:
@@ -423,8 +454,8 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
             chrome={visual.chrome}
             ariaLabel={m.learn.staffLabel}
             litMidis={heldMidis}
-            litNoteIds={litNoteIds}
-            focusNoteId={focusNoteId}
+            litNoteIds={staffDemo?.noteIds ?? litNoteIds}
+            focusNoteId={staffDemo ? ([...staffDemo.noteIds][0] ?? null) : focusNoteId}
           />
         );
       case 'circle':
@@ -503,7 +534,7 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
         ) : null}
 
         {step?.kind === 'quiz' ? (
-          <QuizPanel session={quiz} onHear={playDemo} hearing={demoPlaying} />
+          <QuizPanel session={quiz} onHear={onHear} hearing={demoPlaying} />
         ) : null}
 
         {step?.kind === 'exercise' || isDrill ? (
@@ -635,6 +666,7 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
         <PianoKeyboard
           targetMidis={targetMidis}
           wrongMidis={wrongMidis}
+          demoCues={demoLights?.keys ?? null}
           anchorMidi={anchorMidi}
           onAnchorChange={setAnchorMidi}
           // Every step starts its letter rows where it is written: an octave

@@ -13,7 +13,7 @@ import {
 import { subscribeFrame } from '@/app/frameClock';
 import { useLiveKeyVelocities, useSustainDown } from '@/app/hooks/useAudioEngine';
 import { audioEngine } from '@/audio/AudioEngine';
-import type { KeyCue } from '@/domain/hands';
+import type { Hand, KeyCue } from '@/domain/hands';
 import type { PedalEvent } from '@/domain/takeTypes';
 import { contributeRange } from '@/audio/playableRange';
 import {
@@ -66,7 +66,7 @@ import './keyboard.css';
  * would otherwise take the take's away whenever the player let a key go.
  */
 const TAKE_SHADE = '--take-shade';
-type KeyStyle = CSSProperties & { '--live-shade'?: string };
+type KeyStyle = CSSProperties & { '--live-shade'?: string; '--take-shade'?: string };
 
 /** Whether two sets of lit keys light the same keys, by the same hands, as deep. */
 function sameCues(a: ReadonlyMap<number, KeyCue>, b: ReadonlyMap<number, KeyCue>): boolean {
@@ -111,6 +111,13 @@ interface PianoKeyProps {
   liveShade: string | undefined;
   target: boolean;
   wrong: boolean;
+  /**
+   * The hand a demo plays this key with, and how deep it lights, or undefined.
+   * Rendered under the names the frame loop writes for a take, so the two look
+   * alike; a key bed shows one or the other, never both.
+   */
+  demoHand: Hand | undefined;
+  demoShade: string | undefined;
   register: (midi: number, element: HTMLDivElement | null) => void;
 }
 
@@ -130,14 +137,17 @@ const PianoKey = memo(function PianoKey({
   liveShade,
   target,
   wrong,
+  demoHand,
+  demoShade,
   register,
 }: PianoKeyProps) {
   const ref = useCallback(
     (element: HTMLDivElement | null) => register(midi, element),
     [register, midi],
   );
-  const style: KeyStyle =
-    liveShade === undefined ? { left, width } : { left, width, '--live-shade': liveShade };
+  const style: KeyStyle = { left, width };
+  if (liveShade !== undefined) style['--live-shade'] = liveShade;
+  if (demoShade !== undefined) style[TAKE_SHADE] = demoShade;
   return (
     <div
       ref={ref}
@@ -148,6 +158,7 @@ const PianoKey = memo(function PianoKey({
         target ? ' is-target' : ''
       }${wrong ? ' is-wrong' : ''}`}
       data-target={target ? 'true' : undefined}
+      data-playback={demoHand}
       style={style}
     >
       {name === null ? null : (
@@ -186,6 +197,11 @@ interface PianoKeyboardProps {
    */
   wrongMidis?: ReadonlySet<number>;
   /**
+   * Keys a lesson's demo is playing, lit as a take's are; null while no demo
+   * plays. Not for a key bed with `playbackCues`, which draws a take there.
+   */
+  demoCues?: ReadonlyMap<number, KeyCue> | null;
+  /**
    * Slide the key bed so a target off the visible window comes into view.
    * Training needs it — a hold on a key the user cannot see is a dead end —
    * while Learn keeps its own anchor and must not be moved.
@@ -222,6 +238,7 @@ export const PianoKeyboard = memo(function PianoKeyboard({
   controlsExtra,
   targetMidis,
   wrongMidis,
+  demoCues = null,
   revealTargets = false,
   anchorMidi: anchorMidiOverride,
   onAnchorChange,
@@ -365,8 +382,8 @@ export const PianoKeyboard = memo(function PianoKeyboard({
   // A light-up keyboard shows the keys asked for and the wrong ones too.
   const [cueOwner] = useState(() => Symbol('PianoKeyboard'));
   useEffect(() => {
-    publishScreenCues(cueOwner, targetMidis, wrongMidis);
-  }, [cueOwner, targetMidis, wrongMidis]);
+    publishScreenCues(cueOwner, targetMidis, wrongMidis, demoCues);
+  }, [cueOwner, targetMidis, wrongMidis, demoCues]);
   useEffect(() => () => clearScreenCues(cueOwner), [cueOwner]);
 
   const [tracker] = useState(
@@ -411,10 +428,11 @@ export const PianoKeyboard = memo(function PianoKeyboard({
   // cannot follow; and React, which rewrites a prop only when its own value
   // changes, would put a key the player lets go of back up while the take
   // still plays it. A layout effect, so it lands before paint as a prop would.
-  // Only the player's own presses (`is-active`) and new keys change it here.
+  // Only the player's own presses (`is-active`), a demo's and new keys change
+  // it here.
   useLayoutEffect(() => {
     for (const element of keyElements.current.values()) syncPressed(element);
-  }, [liveVelocities, layout]);
+  }, [liveVelocities, demoCues, layout]);
 
   useEffect(() => {
     if (!playbackCues) return;
@@ -691,6 +709,11 @@ export const PianoKeyboard = memo(function PianoKeyboard({
     return [...faces.filter((face) => !face.black), ...faces.filter((face) => face.black)];
   }, [layout, m]);
 
+  // A demo playing past an edge of the bed glows there, as a take does.
+  const demoMidis = demoCues ? [...demoCues.keys()] : [];
+  const demoBelow = demoMidis.some((midi) => midi < layout.lowMidi);
+  const demoAbove = demoMidis.some((midi) => midi > layout.highMidi);
+
   return (
     <div className="piano">
       <div className="piano__controls">
@@ -750,6 +773,8 @@ export const PianoKeyboard = memo(function PianoKeyboard({
       <div
         ref={keysRef}
         className="piano__keys"
+        data-offscreen-low={demoBelow ? '' : undefined}
+        data-offscreen-high={demoAbove ? '' : undefined}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerEnd}
@@ -763,6 +788,7 @@ export const PianoKeyboard = memo(function PianoKeyboard({
           // own wins — a key they hold shows the plain active colour, whichever
           // hand the take has, as deep as they struck it.
           const velocity = liveVelocities.get(face.midi);
+          const demo = demoCues?.get(face.midi);
           return (
             <PianoKey
               key={face.midi}
@@ -776,6 +802,8 @@ export const PianoKeyboard = memo(function PianoKeyboard({
               liveShade={velocity === undefined ? undefined : keyShade(velocity, velocityShading)}
               target={targetMidis?.has(face.midi) ?? false}
               wrong={wrongMidis?.has(face.midi) ?? false}
+              demoHand={demo?.hand}
+              demoShade={demo ? keyShade(demo.velocity, velocityShading) : undefined}
               register={registerKey}
             />
           );
