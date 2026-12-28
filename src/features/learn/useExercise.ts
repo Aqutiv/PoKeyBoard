@@ -222,6 +222,8 @@ export function useExercise(
     const id = window.setTimeout(() => setPausedAt({ spec, done }), pauseMs);
     return () => window.clearTimeout(id);
   }, [spec, satisfied, listening, done, pauseMs]);
+  // For good: coming back to the same count, after "Try again", is a new wait.
+  if (pausedAt !== null && (pausedAt.spec !== spec || pausedAt.done !== done)) setPausedAt(null);
   const outOfTime = pausedAt !== null && pausedAt.spec === spec && pausedAt.done === done;
 
   return {

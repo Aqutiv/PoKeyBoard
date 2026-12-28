@@ -83,6 +83,20 @@ describe('the guide light', () => {
     expect(other.result.current.guideOn).toBe(false);
   });
 
+  it('starts the wait afresh when the line is tried again', () => {
+    const { result } = renderHook(() => useExercise(LINE));
+    tap(60);
+    wait(5_100);
+    expect(result.current.guideOn).toBe(true);
+    tap(62);
+    act(() => result.current.reset());
+    // One note in, where the last attempt got stuck: this one has not.
+    tap(60);
+    expect(result.current.guideOn).toBe(false);
+    wait(5_100);
+    expect(result.current.guideOn).toBe(true);
+  });
+
   it('waits out a demo: listening is not being stuck', () => {
     const { result, rerender } = renderHook(
       ({ listening }) => useExercise(LINE, undefined, { listening }),
