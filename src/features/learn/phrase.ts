@@ -7,6 +7,11 @@ import type { LearnPhrase } from './types';
 
 const DEFAULT_VELOCITY = 0.7;
 
+/** What a phrase's note is known by, on the staff and in what is lit there. */
+export function writtenNoteId(eventIndex: number, chordIndex = 0): string {
+  return `learn-n${eventIndex}-${chordIndex}`;
+}
+
 /**
  * Turn an authored phrase into note events.
  *
@@ -31,7 +36,7 @@ export function phraseToNotes(phrase: LearnPhrase): NoteEvent[] {
       }
       const spelling = writtenSpellingOf(name);
       notes.push({
-        id: `learn-n${index}-${chordIndex}`,
+        id: writtenNoteId(index, chordIndex),
         midi,
         startMs,
         durationMs,
@@ -90,7 +95,7 @@ export function momentsOf(phrase: LearnPhrase): readonly PhraseMoment[] {
     names.forEach((name, chordIndex) => {
       const midi = noteNameToMidi(name);
       if (midi === null) throw new Error(`Learn phrase: invalid note "${name}" in event ${index}`);
-      notes.push({ midi, id: `learn-n${index}-${chordIndex}` });
+      notes.push({ midi, id: writtenNoteId(index, chordIndex) });
     });
     byBeat.set(beat, notes);
   });

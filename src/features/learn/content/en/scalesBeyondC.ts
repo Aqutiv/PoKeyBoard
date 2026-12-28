@@ -36,7 +36,7 @@ export const scalesBeyondCEn: ChapterProse = {
     heading: 'G major by heart',
     body: [
       'Play G major up one octave, from G to G, with no page to read it from. The one black key is yours to remember.',
-      'Every note has to climb: a note back down, or a white F where F sharp belongs, starts the scale again.',
+      'Every note has to climb: a note back down, or a white F where F sharp belongs, does not count.',
       'On a computer keyboard the top two notes are past the end of the rows, so press X after the E to move them up an octave. If you start over after that, press Z first — or click those two notes on screen instead.',
     ],
     prompt:

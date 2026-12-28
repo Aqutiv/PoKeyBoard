@@ -9,7 +9,15 @@ import {
   type Togetherness,
   type UnorderedSpec,
 } from './exerciseSpec';
-import { momentsOf, type PhraseMoment } from './phrase';
+import { momentsOf, writtenNoteId, type PhraseMoment } from './phrase';
+import {
+  dueNotes,
+  pressTimed,
+  tickTimed,
+  type TimedLine,
+  type TimedRun,
+  type TimedTally,
+} from './timedRun';
 
 /**
  * Exercise matching, as a pure reducer.
@@ -55,20 +63,20 @@ export type ExerciseInput =
       down: boolean;
       atMs: number;
       atBeats: number | null;
+    }
+  | {
+      /**
+       * Time went by. Only a line played with the click reads it: its notes
+       * fall due, and are missed, whether or not a key is pressed.
+       */
+      kind: 'tick';
+      atBeats: number | null;
     };
 
-/** `rhythm` only: the attempt in progress. */
-/** A key going down or coming up — everything but the pedal. */
-type KeyInput = Exclude<ExerciseInput, { kind: 'pedal' }>;
+/** A key going down or coming up — everything but the pedal and the clock. */
+type KeyInput = Extract<ExerciseInput, { kind: 'press' | 'release' }>;
 
-export interface RhythmRun {
-  /** Grid beat of the bar line this attempt started from. */
-  origin: number;
-  /** Targets landed so far, which is also the index of the next one due. */
-  hits: number;
-}
-
-/** `playAlong` only: how far along the written line the attempt has got. */
+/** An untimed `playAlong` only: how far along the written line the player has got. */
 export interface AlongRun {
   /** The moment due next — which is also how many are done. */
   index: number;
@@ -82,14 +90,9 @@ export interface AlongRun {
    */
   fresh: ReadonlySet<number>;
   /**
-   * Timed only: grid beat of the bar line the attempt is measured from, or
-   * `null` while waiting to come in at `index`. Always `null` untimed.
-   */
-  origin: number | null;
-  /**
    * `pedal: 'changeEach'` only: the moment's notes are all down and it now
-   * waits for a fresh press of the pedal. A key pressed meanwhile breaks the
-   * run — the harmony moved on without the pedal changing with it.
+   * waits for a fresh press of the pedal. Keys pressed meanwhile count for
+   * nothing — the harmony cannot move on until the pedal changes with it.
    */
   pedalOwed: boolean;
 }
@@ -103,11 +106,12 @@ export interface ExerciseState {
   run: readonly number[];
   /** Last press time per midi, audio-clock ms — backs `onsetWindowMs`. */
   onsets: ReadonlyMap<number, number>;
-  /** `rhythm` only. Cannot live in `onsets`, which is keyed by midi and so
-   *  holds only the last press of a pitch — a rhythm on one note would
-   *  overwrite itself every time. */
-  rhythm: RhythmRun | null;
-  /** `playAlong` only. */
+  /** A `rhythm`, or a `playAlong` played with the click: the run going on, or
+   *  the last one once it is over, until another comes in. */
+  timed: TimedRun | null;
+  /** Timed only: the last press was the opening note, but not on its beat. */
+  offBeat: boolean;
+  /** An untimed `playAlong` only. */
   along: AlongRun | null;
   /**
    * The last press, when it was a wrong key, kept until the next press. The
@@ -127,6 +131,9 @@ export interface ExerciseState {
   satisfied: boolean;
 }
 
+/** The exercises that walk a written line, note by note. */
+type LineSpec = Extract<ExerciseSpec, { kind: 'playAlong' } | { kind: 'rhythm' }>;
+
 export interface ExerciseProgress {
   done: number;
   total: number;
@@ -143,7 +150,8 @@ export function initExercise(): ExerciseState {
     credited: new Set(),
     run: [],
     onsets: new Map(),
-    rhythm: null,
+    timed: null,
+    offBeat: false,
     along: null,
     wrongMidi: null,
     wrongOctave: false,
@@ -168,8 +176,12 @@ export function reduceExercise(
 ): ExerciseState {
   if (state.satisfied) return state;
   const { next, wrong } = advance(spec, state, input);
-  const stuck = doneFor(spec, next) > doneFor(spec, state) ? 0 : state.stuck;
-  // A release leaves the mark alone; only the next press replaces it.
+  // Time passing, with nothing to show for it, is no change at all.
+  if (next === state) return state;
+  const movedOn =
+    doneFor(spec, next) > doneFor(spec, state) || next.timed?.origin !== state.timed?.origin;
+  const stuck = movedOn ? 0 : state.stuck;
+  // Nothing but a press touches the mark; the next one replaces it.
   if (input.kind !== 'press') return stuck === next.stuck ? next : { ...next, stuck };
   return {
     ...next,
@@ -188,6 +200,9 @@ interface Advanced {
 }
 
 function advance(spec: ExerciseSpec, state: ExerciseState, input: ExerciseInput): Advanced {
+  const line = timedLineOf(spec);
+  if (line) return advanceTimed(line, state, input);
+  if (input.kind === 'tick') return { next: state, wrong: false };
   if (input.kind === 'pedal') {
     // A pedal is not a key: only a line that asks for pedal changes listens,
     // and to it a press is what completes the moment waiting on one.
@@ -199,16 +214,8 @@ function advance(spec: ExerciseSpec, state: ExerciseState, input: ExerciseInput)
     };
   }
 
-  if (spec.kind === 'rhythm') {
-    // Order is a story about onsets; a release says nothing about where in the
-    // bar you are — the same reason `sequence` ignores them. `onsets` is left
-    // untouched rather than cloned, since nothing here reads it.
-    const rhythm = input.kind === 'press' ? advanceRhythm(spec, state.rhythm, input) : state.rhythm;
-    return {
-      next: { ...state, rhythm, satisfied: (rhythm?.hits ?? 0) >= goalTotal(spec) },
-      wrong: input.kind === 'press' && isWrongKey(spec, state, input.midi),
-    };
-  }
+  // Timed, always: it was handed over above.
+  if (spec.kind === 'rhythm') return { next: state, wrong: false };
 
   const onsets = new Map(state.onsets);
   if (input.kind === 'press') {
@@ -259,12 +266,12 @@ function advance(spec: ExerciseSpec, state: ExerciseState, input: ExerciseInput)
  * Whether a key pressed now is one the exercise never asked for.
  *
  * Only what is certainly wrong: a step that takes any key marks none, and the
- * first of "any two touching keys" is as good as any other. `playAlong`
- * answers for itself, as the line it walks decides. A switch, so a new kind
- * has to say which of its keys are wrong.
+ * first of "any two touching keys" is as good as any other. `playAlong` and
+ * `rhythm` answer for themselves, as the line they walk decides. A switch, so a
+ * new kind has to say which of its keys are wrong.
  */
 function isWrongKey(
-  spec: Exclude<ExerciseSpec, { kind: 'playAlong' }>,
+  spec: Exclude<ExerciseSpec, { kind: 'playAlong' } | { kind: 'rhythm' }>,
   state: ExerciseState,
   midi: number,
 ): boolean {
@@ -286,9 +293,7 @@ function isWrongKey(
     case 'blackKeyGroup':
       return !groupMembers(blackGroupRootPitchClass(spec.size), spec.size).includes(pitchClass);
     case 'sequence':
-      return !fitsNext(spec, state.run, midi);
-    case 'rhythm':
-      return spec.midi !== undefined && midi !== spec.midi;
+      return !fitsNext(spec, state.run, midi) && !movesStart(spec, state.run, midi);
     case 'chord':
       return !triadMidis(spec.chord.root, spec.chord.quality)
         .map(pitchClassOf)
@@ -476,14 +481,12 @@ export function needsRangeShift(
 }
 
 /**
- * The written heads an attempt at a `playAlong` line has played so far — what
- * the stave lights. By position, not by pitch: a tune with six Es would
+ * The written heads an attempt at a `playAlong` line has played so far — with
+ * the click, those it played in time — which the stave lights. By position, not by pitch: a tune with six Es would
  * otherwise light all six at once and say nothing about where the player is.
  */
-export function struckNoteIds(
-  spec: Extract<ExerciseSpec, { kind: 'playAlong' }>,
-  state: ExerciseState,
-): ReadonlySet<string> {
+export function struckNoteIds(spec: LineSpec, state: ExerciseState): ReadonlySet<string> {
+  if (spec.kind === 'rhythm' || spec.timed) return state.timed?.inTimeIds ?? NO_NOTES;
   const moments = momentsOf(spec.phrase);
   const run = state.along ?? AT_START;
   const out = new Set<string>();
@@ -497,13 +500,23 @@ export function struckNoteIds(
   return out;
 }
 
+/** The written heads a line played with the click has let go by: the stave says so. */
+export function missedNoteIds(state: ExerciseState): ReadonlySet<string> {
+  return state.timed?.missedIds ?? NO_NOTES;
+}
+
 /** The first written head of the moment due next, or `null` once the line is played. */
-export function dueNoteId(
-  spec: Extract<ExerciseSpec, { kind: 'playAlong' }>,
-  state: ExerciseState,
-): string | null {
+export function dueNoteId(spec: LineSpec, state: ExerciseState): string | null {
+  const line = timedLineOf(spec);
+  if (line) return state.satisfied ? null : (dueNotes(line, state.timed)[0]?.id ?? null);
+  if (spec.kind === 'rhythm') return null;
   const moment = momentsOf(spec.phrase)[(state.along ?? AT_START).index];
   return moment?.notes[0]?.id ?? null;
+}
+
+/** How a line played with the click went, once it is over; null until then. */
+export function timedResult(state: ExerciseState): TimedTally | null {
+  return state.timed?.over ? state.timed.tally : null;
 }
 
 // ---- internals ----------------------------------------------------------
@@ -520,9 +533,9 @@ function doneFor(spec: ExerciseSpec, state: ExerciseState): number {
     case 'sequence':
       return state.run.length;
     case 'rhythm':
-      return state.rhythm?.hits ?? 0;
+      return state.timed?.tally.inTime ?? 0;
     case 'playAlong':
-      return state.along?.index ?? 0;
+      return spec.timed ? (state.timed?.tally.inTime ?? 0) : (state.along?.index ?? 0);
     case 'chord':
       // All three found with something else down reads 2 of 3, not a 3 of 3
       // that somehow is not done: the chord is not clean yet.
@@ -537,11 +550,11 @@ function doneFor(spec: ExerciseSpec, state: ExerciseState): number {
 type PlayAlongSpec = Extract<ExerciseSpec, { kind: 'playAlong' }>;
 
 const NOTHING_STRUCK: ReadonlySet<number> = new Set();
+const NO_NOTES: ReadonlySet<string> = new Set();
 const AT_START: AlongRun = {
   index: 0,
   struck: NOTHING_STRUCK,
   fresh: NOTHING_STRUCK,
-  origin: null,
   pedalOwed: false,
 };
 
@@ -552,19 +565,18 @@ interface AlongStep {
 }
 
 function remainingAlong(spec: PlayAlongSpec, state: ExerciseState): readonly number[] {
+  const line = timedLineOf(spec);
+  if (line) return dueNotes(line, state.timed).map((note) => note.midi);
   const run = state.along ?? AT_START;
   const moment = momentsOf(spec.phrase)[run.index];
   return moment ? moment.midis.filter((midi) => !run.struck.has(midi)) : [];
 }
 
 /**
- * Walk the line on by one input.
+ * Walk an untimed line on by one input.
  *
- * Three ways to play a line, one rule for getting it wrong: a press that is
- * not one of the due moment's remaining notes — or, timed, not where it was
- * due — breaks the attempt back to its checkpoint, and is then re-tested
- * there. That is `sequence`'s restart and `rhythm`'s re-test as a start, and it
- * is what stops a line being passed by mashing.
+ * The line waits: a press that is not one of the due moment's remaining notes
+ * is wrong and changes nothing else, so a slip costs a slip and not the line.
  */
 function advanceAlong(
   spec: PlayAlongSpec,
@@ -572,25 +584,10 @@ function advanceAlong(
   input: KeyInput,
   onsets: ReadonlyMap<number, number>,
 ): AlongStep {
+  // Its notes are in, and only the pedal can move it on: letting the keys go
+  // undoes nothing, and the next chord cannot begin before the change.
+  if (run.pedalOwed) return { run, wrong: false };
   const moments = momentsOf(spec.phrase);
-  // Its notes are in: letting them go while the pedal change is owed undoes
-  // nothing — the pedal is what holds them now, or should.
-  if (run.pedalOwed && input.kind === 'release') return { run, wrong: false };
-  if (run.pedalOwed && input.kind === 'press') {
-    // The harmony moved on without the pedal changing with it: that is the
-    // blur, and it breaks the run like any other wrong note — re-tested from
-    // the checkpoint, where it may yet begin the line again.
-    const fallback = fallbackFrom(spec, run.index);
-    const retried = spec.together
-      ? advanceTogether(spec, moments, fallback, input, onsets, spec.together)
-      : advanceAccumulating(spec, moments, fallback, input.midi);
-    const started = retried.run.index > fallback.index || retried.run.struck.size > 0;
-    return { run: retried.run, wrong: !started };
-  }
-  if (spec.timed) {
-    // A release says nothing about where in the bar you are.
-    return input.kind === 'press' ? advanceTimed(spec, moments, run, input) : { run, wrong: false };
-  }
   if (spec.together) return advanceTogether(spec, moments, run, input, onsets, spec.together);
   return input.kind === 'press'
     ? advanceAccumulating(spec, moments, run, input.midi)
@@ -598,7 +595,7 @@ function advanceAlong(
 }
 
 /**
- * Untimed, notes in any order: the "wait for you" of Play's Training. A moment
+ * Notes in any order: the "wait for you" of Play's Training. A moment
  * is done once every one of its notes has been struck, however far apart —
  * which is what lets one mouse pointer play a moment meant for two hands.
  */
@@ -612,14 +609,11 @@ function advanceAccumulating(
   const struck = strike(moments, run, midi, hold);
   if (struck) return { run: struck, wrong: false };
   // Striking again a note this moment already has is not a mistake.
-  if (run.struck.has(midi)) return { run, wrong: false };
-  const fallback = fallbackFrom(spec, run.index);
-  const retried = strike(moments, fallback, midi, hold);
-  return retried ? { run: retried, wrong: false } : { run: fallback, wrong: true };
+  return { run, wrong: !run.struck.has(midi) };
 }
 
 /**
- * Untimed, a chord at a time: the moment is done when the keys down together
+ * A chord at a time: the moment is done when the keys down together
  * are exactly its notes. Exactly, because "turn a major chord minor by moving
  * one note" is only moving one if the old note has to come up — and a release
  * can finish a moment for the same reason.
@@ -636,11 +630,10 @@ function advanceTogether(
   if (!moment) return { run, wrong: false };
   const hold = spec.pedal === 'changeEach';
   if (input.kind === 'press' && !moment.midis.includes(input.midi)) {
-    const fallback = fallbackFrom(spec, run.index);
-    const target = moments[fallback.index];
-    if (!target?.midis.includes(input.midi)) return { run: fallback, wrong: true };
-    const retry = { ...fallback, fresh: new Set([input.midi]) };
-    return { run: gesture(target, retry, input, onsets, together, hold), wrong: false };
+    // A roll with a wrong key in it is not that chord: what was struck before
+    // it no longer counts, but the keys still held down do.
+    const broken = { ...run, fresh: NOTHING_STRUCK };
+    return { run: gesture(moment, broken, input, onsets, together, hold), wrong: true };
   }
   const fresh = input.kind === 'press' ? new Set(run.fresh).add(input.midi) : run.fresh;
   return { run: gesture(moment, { ...run, fresh }, input, onsets, together, hold), wrong: false };
@@ -665,42 +658,6 @@ function gesture(
   return { ...run, struck: new Set(moment.midis.filter((midi) => candidate.has(midi))) };
 }
 
-/**
- * Timed: each note of the due moment within tolerance of its beat, measured
- * from the bar line the attempt came in on. A chord's notes each land in the
- * window, in any order; the next moment's note before the chord is complete is
- * a break, since it is then neither in time nor part of what was due.
- */
-function advanceTimed(
-  spec: PlayAlongSpec,
-  moments: readonly PhraseMoment[],
-  run: AlongRun,
-  input: Extract<ExerciseInput, { kind: 'press' }>,
-): AlongStep {
-  const at = input.atBeats;
-  // No click, nothing to be in time with — the runner never offers a timed
-  // line without one, so this is a guard rather than a state anyone meets.
-  if (at === null) return { run, wrong: false };
-  const tolerance = spec.timed?.toleranceBeats ?? DEFAULT_RHYTHM_TOLERANCE_BEATS;
-
-  if (run.origin !== null) {
-    const moment = moments[run.index];
-    if (moment && Math.abs(at - (run.origin + moment.beat)) <= tolerance) {
-      const struck = strike(moments, run, input.midi, false);
-      if (struck) return { run: struck, wrong: false };
-    }
-  }
-
-  // Broken, or not yet begun: come in at the moment this attempt falls back to.
-  const waiting = run.origin === null ? run : fallbackFrom(spec, run.index);
-  const entry = moments[waiting.index];
-  const barBeats = spec.phrase.timeSignature.numerator;
-  const origin = entry ? barOriginFor(at, entry.beat, barBeats, tolerance) : null;
-  const entered =
-    origin === null ? null : strike(moments, { ...waiting, origin }, input.midi, false);
-  return entered ? { run: entered, wrong: false } : { run: waiting, wrong: true };
-}
-
 /** Credit `midi` to the due moment, if it is one of the notes still owed. */
 function strike(
   moments: readonly PhraseMoment[],
@@ -723,7 +680,7 @@ function strike(
  */
 function complete(run: AlongRun, moment: PhraseMoment, hold: boolean): AlongRun {
   if (hold) return { ...run, struck: new Set(moment.midis), pedalOwed: true };
-  return { ...AT_START, index: run.index + 1, origin: run.origin };
+  return { ...AT_START, index: run.index + 1 };
 }
 
 /**
@@ -736,92 +693,62 @@ function pedalAlong(run: AlongRun, down: boolean): AlongRun {
   return { ...AT_START, index: run.index + 1 };
 }
 
-/** Back to the latest checkpoint at or before `index`, waiting to come in. */
-function fallbackFrom(spec: PlayAlongSpec, index: number): AlongRun {
-  let checkpoint = 0;
-  for (const candidate of spec.checkpoints ?? [0]) {
-    if (candidate <= index && candidate > checkpoint) checkpoint = candidate;
+// ---- with the click -----------------------------------------------------
+
+/** Each timed exercise's line, read off its spec once: specs are lesson content. */
+const TIMED_LINES = new WeakMap<ExerciseSpec, TimedLine>();
+
+/** The line an exercise plays with the click, or null for one that has none. */
+function timedLineOf(spec: ExerciseSpec): TimedLine | null {
+  if (spec.kind !== 'rhythm' && !(spec.kind === 'playAlong' && spec.timed)) return null;
+  const known = TIMED_LINES.get(spec);
+  if (known) return known;
+  const line: TimedLine =
+    spec.kind === 'rhythm'
+      ? {
+          // Named as its picture names them: a rhythm drawn on a staff is
+          // written one note to an event (a catalog check holds it to that).
+          notes: spec.beats.map((beat, index) => ({
+            id: writtenNoteId(index),
+            midi: spec.midi ?? 0,
+            beat,
+          })),
+          barBeats: spec.barBeats,
+          anyKey: spec.midi === undefined,
+          toleranceBeats: spec.toleranceBeats ?? DEFAULT_RHYTHM_TOLERANCE_BEATS,
+        }
+      : {
+          notes: momentsOf(spec.phrase).flatMap((moment) =>
+            moment.notes.map(({ id, midi }) => ({ id, midi, beat: moment.beat })),
+          ),
+          barBeats: spec.phrase.timeSignature.numerator,
+          anyKey: false,
+          toleranceBeats: spec.timed?.toleranceBeats ?? DEFAULT_RHYTHM_TOLERANCE_BEATS,
+        };
+  TIMED_LINES.set(spec, line);
+  return line;
+}
+
+/** A release says nothing about where in the bar you are, and nor does the pedal. */
+function advanceTimed(line: TimedLine, state: ExerciseState, input: ExerciseInput): Advanced {
+  if (input.kind === 'tick') {
+    const timed = tickTimed(line, state.timed, input.atBeats);
+    if (timed === state.timed) return { next: state, wrong: false };
+    return { next: { ...state, timed, satisfied: timed?.passed ?? false }, wrong: false };
   }
-  return { ...AT_START, index: checkpoint };
+  if (input.kind !== 'press') return { next: state, wrong: false };
+  const { run, wrong, offBeat } = pressTimed(line, state.timed, input.midi, input.atBeats);
+  return { next: { ...state, timed: run, offBeat, satisfied: run?.passed ?? false }, wrong };
 }
+
+// ---- sequence -----------------------------------------------------------
 
 /**
- * The bar line a press at `at` would come in from, if it lands on
- * `entryBeat` of that bar within tolerance — or `null`.
+ * Walk the run on by one note. A wrong one changes nothing: the line waits.
  *
- * The grid's beat 0 is a downbeat by construction (`constantClickGrid` accents
- * `index % numerator === 0`), so bar lines are whole multiples of `barBeats`
- * and this is arithmetic rather than a search. Shared by `rhythm` and a timed
- * `playAlong`, whose restart rules are the same rule.
- */
-function barOriginFor(
-  at: number,
-  entryBeat: number,
-  barBeats: number,
-  tolerance: number,
-): number | null {
-  // Subtract the entry offset *before* snapping. Snapping first would pick the
-  // wrong bar for any press in the first half of one whenever the entry beat
-  // is not itself 0.
-  const origin = Math.round((at - entryBeat) / barBeats) * barBeats;
-  // Nothing can begin before the click has made a sound: the grid starts a
-  // moment after the step opens, and a press in that lead would otherwise snap
-  // to beat 0 and be credited against a beat nobody heard. Guarded on the
-  // press itself, then on where the note falls rather than on the bar line — a
-  // checkpoint in bar 5 legitimately measures from a bar line four bars before
-  // the click began.
-  if (at < 0 || origin + entryBeat < 0) return null;
-  return Math.abs(at - (origin + entryBeat)) <= tolerance ? origin : null;
-}
-
-/**
- * Walk the attempt on by one note.
- *
- * A press that is not where the next note was due breaks the attempt — but if
- * it could *begin* one, it begins there, exactly as `advanceRun` restarts a
- * broken sequence. That one rule does all the work: it forgives a single late
- * note, it forgives a whole bad bar, and it is what stops the step being
- * passed by mashing, since an extra press between targets is neither on the
- * next beat nor on a bar line and so resets to nothing.
- */
-function advanceRhythm(
-  spec: Extract<ExerciseSpec, { kind: 'rhythm' }>,
-  run: RhythmRun | null,
-  input: Extract<ExerciseInput, { kind: 'press' }>,
-): RhythmRun | null {
-  const at = input.atBeats;
-  // No click running: there is nothing to be in time with, so nothing happens
-  // rather than something arbitrary. The runner never offers a rhythm step
-  // without its click, so this is a guard rather than a state anyone meets.
-  if (at === null) return run;
-  // A pinned pitch is part of the answer, not a filter on the input: playing
-  // the rhythm on the wrong key is a wrong attempt, not an absent one.
-  if (spec.midi !== undefined && input.midi !== spec.midi) return null;
-
-  const tolerance = spec.toleranceBeats ?? DEFAULT_RHYTHM_TOLERANCE_BEATS;
-  if (run !== null) {
-    const expected = run.origin + (spec.beats[run.hits] as number);
-    if (Math.abs(at - expected) <= tolerance) return { origin: run.origin, hits: run.hits + 1 };
-  }
-  return startRhythm(spec, at, tolerance);
-}
-
-/** Begin an attempt, if this press lands where the pattern's first note falls in a bar. */
-function startRhythm(
-  spec: Extract<ExerciseSpec, { kind: 'rhythm' }>,
-  at: number,
-  tolerance: number,
-): RhythmRun | null {
-  const origin = barOriginFor(at, spec.beats[0] as number, spec.barBeats, tolerance);
-  return origin === null ? null : { origin, hits: 1 };
-}
-
-/**
- * Walk the run on by one note.
- *
- * A wrong note breaks the run — but if it could begin a fresh one, it starts
- * there rather than making the user lift their hands and re-begin. A slip then
- * costs one attempt instead of the whole line.
+ * All but the first: until the second note is in, the start can still move.
+ * Someone who began in an octave with too few keys above it begins again
+ * where there is room, just by playing the first note there.
  */
 function advanceRun(
   spec: Extract<ExerciseSpec, { kind: 'sequence' }>,
@@ -829,7 +756,16 @@ function advanceRun(
   midi: number,
 ): readonly number[] {
   if (fitsNext(spec, run, midi)) return [...run, midi];
-  return fitsNext(spec, [], midi) ? [midi] : [];
+  return movesStart(spec, run, midi) ? [midi] : run;
+}
+
+/** Whether this press is the line's first note over again, with nothing after it yet. */
+function movesStart(
+  spec: Extract<ExerciseSpec, { kind: 'sequence' }>,
+  run: readonly number[],
+  midi: number,
+): boolean {
+  return run.length === 1 && fitsNext(spec, [], midi);
 }
 
 function fitsNext(

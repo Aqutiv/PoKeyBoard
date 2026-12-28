@@ -30,12 +30,15 @@ import { handoffTitle, openHandoff, revealHandoffInLibrary } from './handoff';
 import type { DrillRound } from './drill';
 import { noteLabel, playedKeyLabel } from './noteLabel';
 import type { ExerciseSpec } from './exerciseSpec';
+import type { TimedTally } from './timedRun';
 import {
   dueNoteId,
   isOctavePinned,
+  missedNoteIds,
   needsRangeShift,
   struckNoteIds,
   targetMidisFor,
+  timedResult,
   type MidiRange,
 } from './exerciseMatcher';
 import { chapterStep, withChapterDone, withChapterStep, type LearnProgress } from './progress';
@@ -89,6 +92,23 @@ function drillPrompt(round: DrillRound | null, m: Messages): string {
     case 'namedKey':
       return m.learn.playNote({ note: round.label });
   }
+}
+
+/** How a run with the click went, in words, and how to try it again if it fell short. */
+function timedResultText(tally: TimedTally, passed: boolean, m: Messages): string {
+  const faults = [
+    tally.early > 0 ? m.practice.early({ count: tally.early }) : null,
+    tally.late > 0 ? m.practice.late({ count: tally.late }) : null,
+    tally.missed > 0 ? m.practice.missed({ count: tally.missed }) : null,
+    tally.stray > 0 ? m.learn.strayKeys({ count: tally.stray }) : null,
+  ].filter((fault) => fault !== null);
+  return [
+    m.learn.timedResult({ done: tally.inTime, total: tally.total }),
+    faults.length > 0 ? `${faults.join(', ')}.` : null,
+    passed ? null : m.learn.comeInAgain,
+  ]
+    .filter((part) => part !== null)
+    .join(' ');
 }
 
 /** What a wrong key was called, in the words of the step it was pressed in. */
@@ -249,11 +269,22 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   // A written line lights by *position*: the heads played so far, not every
   // head of the pitch being held. `litMidis` stays for every other step.
   const alongSpec = spec?.kind === 'playAlong' ? spec : null;
+  // A rhythm is a line too, lit by which note it is and not by which key is down.
+  const lineSpec = alongSpec ?? (spec?.kind === 'rhythm' ? spec : null);
   const litNoteIds = useMemo(
-    () => (alongSpec ? struckNoteIds(alongSpec, exercise.state) : undefined),
-    [alongSpec, exercise.state],
+    () => (lineSpec ? struckNoteIds(lineSpec, exercise.state) : undefined),
+    [lineSpec, exercise.state],
   );
-  const focusNoteId = alongSpec ? dueNoteId(alongSpec, exercise.state) : null;
+  const focusNoteId = lineSpec ? dueNoteId(lineSpec, exercise.state) : null;
+  // How the last run with the click went. Said once it is over, and until the
+  // player comes in again.
+  const tally = timedSpec ? timedResult(exercise.state) : null;
+  const passed = exercise.progress.satisfied;
+  const timedText = tally
+    ? timedResultText(tally, passed, m)
+    : timedSpec && exercise.state.offBeat && exercise.state.timed === null
+      ? m.learn.comeIn
+      : null;
   const { wrongMidi, wrongOctave } = playing.state;
   const wrongMidis = useMemo(
     () => (wrongMidi === null ? NO_WRONG : new Set([wrongMidi])),
@@ -486,6 +517,7 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
             ariaLabel={m.learn.staffLabel}
             litMidis={heldMidis}
             litNoteIds={staffDemo?.noteIds ?? litNoteIds}
+            missedNoteIds={staffDemo ? undefined : missedNoteIds(exercise.state)}
             focusNoteId={staffDemo ? ([...staffDemo.noteIds][0] ?? null) : focusNoteId}
           />
         );
@@ -591,19 +623,26 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
             <p className="learn-exercise__prompt" role={isDrill ? 'status' : undefined}>
               {isDrill ? drillPrompt(drill.round, m) : text?.prompt}
             </p>
-            {/* A timed attempt that resets mid-bar would fire this live
-                region up to four times a second, so the announcement is
-                dropped for those and the text is left to be read visually. */}
-            <p className="learn-exercise__progress" role={timedSpec ? undefined : 'status'}>
-              {!pianoReady
-                ? m.learn.loadingPiano
-                : readout.satisfied
-                  ? m.learn.exerciseDone
-                  : m.learn.progress({ done: readout.done, total: readout.total })}
-            </p>
+            {/* With the click this counts up on every beat, which a live region
+                would talk over: only the result below is announced. A run that
+                fell short says its own count there, so this one steps aside. */}
+            {tally && !passed ? null : (
+              <p className="learn-exercise__progress" role={timedSpec ? undefined : 'status'}>
+                {!pianoReady
+                  ? m.learn.loadingPiano
+                  : readout.satisfied
+                    ? m.learn.exerciseDone
+                    : m.learn.progress({ done: readout.done, total: readout.total })}
+              </p>
+            )}
+            {timedSpec ? (
+              <p className="learn-exercise__result" role="status">
+                {timedText}
+              </p>
+            ) : null}
             {/* Always there, so a screen reader hears what lands in it. */}
             <p className="learn-exercise__wrong" role={timedSpec ? undefined : 'status'}>
-              {wrongMidi === null || readout.satisfied
+              {wrongMidi === null || readout.satisfied || tally
                 ? null
                 : wrongOctave
                   ? m.learn.wrongOctave

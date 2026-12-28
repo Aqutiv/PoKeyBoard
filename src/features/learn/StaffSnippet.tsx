@@ -41,6 +41,8 @@ interface StaffSnippetProps {
    * heads a `playAlong` attempt has played so far. See `ScoreRenderInput`.
    */
   litNoteIds?: ReadonlySet<string>;
+  /** Written notes a run with the click let go by, drawn red. */
+  missedNoteIds?: ReadonlySet<string>;
   /**
    * The note the player is due to play next. When the line runs to several
    * systems, the one holding it is kept in view as the attempt moves on.
@@ -134,6 +136,7 @@ export function StaffSnippet({
   ariaLabel,
   litMidis,
   litNoteIds,
+  missedNoteIds,
   focusNoteId,
   staves = 'treble',
   showRests = false,
@@ -244,6 +247,7 @@ export function StaffSnippet({
           continues={index < systems.length - 1}
           litMidis={litMidis}
           litNoteIds={litNoteIds}
+          missedNoteIds={missedNoteIds}
           // One picture, however many systems it takes: the first carries the
           // label and the rest are its continuation.
           ariaLabel={index === 0 ? ariaLabel : undefined}
@@ -262,6 +266,7 @@ interface StaffSystemCanvasProps {
   continues: boolean;
   litMidis?: ReadonlySet<number>;
   litNoteIds?: ReadonlySet<string>;
+  missedNoteIds?: ReadonlySet<string>;
   ariaLabel?: string;
 }
 
@@ -274,6 +279,7 @@ function StaffSystemCanvas({
   continues,
   litMidis,
   litNoteIds,
+  missedNoteIds,
   ariaLabel,
 }: StaffSystemCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -346,6 +352,7 @@ function StaffSystemCanvas({
           ghosts: [],
           litMidis,
           litNoteIds,
+          missedNoteIds,
         },
         SCORE_PALETTES[theme],
       );
@@ -355,7 +362,8 @@ function StaffSystemCanvas({
     draw();
     // `litMidis` is safe to depend on by identity: the engine replaces its
     // active-note set only when the set actually changes, so an equal-but-new
-    // object never reaches here. `litNoteIds` is memoized on the attempt.
+    // object never reaches here. `litNoteIds` and `missedNoteIds` are the
+    // attempt's own, replaced only as it moves on.
   }, [
     layout,
     geometry,
@@ -365,6 +373,7 @@ function StaffSystemCanvas({
     theme,
     litMidis,
     litNoteIds,
+    missedNoteIds,
     staves,
     chrome,
     continues,
