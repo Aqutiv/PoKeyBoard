@@ -1198,6 +1198,19 @@ test.describe('chapter seven', () => {
     await expect(nextButton(page)).toBeEnabled();
   });
 
+  test('brings the result into view on a phone', async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 375, height: 812 });
+    await openAt(page, 4);
+    await playInTime(page, [['E', 0]]);
+    await expect(resultLine(page)).toContainText('1 of 14 in time.', { timeout: 10_000 });
+    await expect(resultLine(page)).toBeInViewport();
+    // And the line again, once the next run is under way.
+    await playInTime(page, [['E', 0]]);
+    await expect(resultLine(page)).toBeEmpty();
+    await expect(page.locator('.learn-staff__canvas').first()).toBeInViewport({ ratio: 0.9 });
+  });
+
   test('cannot be passed by mashing on the beats', async ({ page }) => {
     test.setTimeout(90_000);
     await openAt(page, 4);

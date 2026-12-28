@@ -370,6 +370,7 @@
   font-weight: 600;
 }
 
+.learn-exercise__progress:empty,
 .learn-exercise__result:empty {
   display: none;
 }

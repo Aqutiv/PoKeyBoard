@@ -411,9 +411,27 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   const listen = step?.listen;
   const demoTimer = useRef<number | undefined>(undefined);
   const demoAbort = useRef<AbortController | null>(null);
+  const stepId = step?.id;
+
+  // On a phone the staff can fill the card, with the words under it out of
+  // sight: how a run went comes into view when it is said, and the line does
+  // again when the next run begins.
+  const resultRef = useRef<HTMLParagraphElement | null>(null);
+  const shownResult = useRef({ stepId, shown: false });
+  const resultShown = timedText !== null;
+  useEffect(() => {
+    const before = shownResult.current;
+    shownResult.current = { stepId, shown: resultShown };
+    const result = resultRef.current;
+    if (resultShown) result?.scrollIntoView?.({ block: 'nearest' });
+    else if (before.shown && before.stepId === stepId) {
+      const line = result?.closest('.learn-runner__card')?.querySelector('.learn-staff__canvas');
+      line?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [stepId, resultShown]);
+
   // A demo belongs to its step: leaving calls off what has not sounded yet, and
   // stops one still loading from starting over the next step.
-  const stepId = step?.id;
   useEffect(
     () => () => {
       if (!demoAbort.current) return;
@@ -626,17 +644,17 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
             {/* With the click this counts up on every beat, which a live region
                 would talk over: only the result below is announced. A run that
                 fell short says its own count there, so this one steps aside. */}
-            {tally && !passed ? null : (
-              <p className="learn-exercise__progress" role={timedSpec ? undefined : 'status'}>
-                {!pianoReady
-                  ? m.learn.loadingPiano
-                  : readout.satisfied
-                    ? m.learn.exerciseDone
+            <p className="learn-exercise__progress" role={timedSpec ? undefined : 'status'}>
+              {!pianoReady
+                ? m.learn.loadingPiano
+                : readout.satisfied
+                  ? m.learn.exerciseDone
+                  : tally
+                    ? null
                     : m.learn.progress({ done: readout.done, total: readout.total })}
-              </p>
-            )}
+            </p>
             {timedSpec ? (
-              <p className="learn-exercise__result" role="status">
+              <p className="learn-exercise__result" role="status" ref={resultRef}>
                 {timedText}
               </p>
             ) : null}
