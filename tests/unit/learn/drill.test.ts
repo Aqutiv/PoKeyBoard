@@ -147,6 +147,28 @@ describe('useDrill against live input', () => {
     return spec.midis[0] as number;
   }
 
+  it('earns its stars by the rounds right first time, not by the ones asked again', () => {
+    const play = stubEngine();
+    const { result } = renderHook(() => useDrill(readingStep));
+    const answer = () => {
+      play(asked(result.current.spec));
+      act(() => void vi.advanceTimersByTime(1000));
+    };
+    play(asked(result.current.spec) + 1);
+    for (let round = 0; round < 5; round += 1) answer();
+    // The slipped round comes back, and slips again: it is missed already.
+    expect(result.current.repeating).toBe(true);
+    expect(result.current.stars).toBeNull();
+    play(asked(result.current.spec) + 1);
+    answer();
+    expect(result.current.stars).toBe(2);
+
+    act(() => result.current.reset());
+    expect(result.current.progress).toEqual({ done: 0, total: 5, satisfied: false });
+    for (let round = 0; round < 5; round += 1) answer();
+    expect(result.current.stars).toBe(3);
+  });
+
   it('holds a correct answer on screen before moving on', () => {
     const play = stubEngine();
     const { result } = renderHook(() => useDrill(readingStep));

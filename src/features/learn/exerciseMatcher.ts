@@ -9,6 +9,7 @@ import {
   type Togetherness,
   type UnorderedSpec,
 } from './exerciseSpec';
+import { FULL_RANGE_HIGH, FULL_RANGE_LOW } from '@/features/keyboard/keyboardGeometry';
 import { momentsOf, writtenNoteId, type PhraseMoment } from './phrase';
 import {
   dueNotes,
@@ -71,10 +72,17 @@ export type ExerciseInput =
        */
       kind: 'tick';
       atBeats: number | null;
+    }
+  | {
+      /** The keys due were lit for the player: the note is no longer found alone. */
+      kind: 'lit';
     };
 
 /** A key going down or coming up — everything but the pedal and the clock. */
 type KeyInput = Extract<ExerciseInput, { kind: 'press' | 'release' }>;
+
+/** What the player did, or time did: everything but the help they were given. */
+type PlayedInput = Exclude<ExerciseInput, { kind: 'lit' }>;
 
 /** An untimed `playAlong` only: how far along the written line the player has got. */
 export interface AlongRun {
@@ -126,6 +134,10 @@ export interface ExerciseState {
   slips: number;
   /** Wrong keys pressed since it last got further on: how stuck the player is. */
   stuck: number;
+  /** Notes that took a wrong key or a guide light, each counted once. */
+  faults: number;
+  /** Whether the note due now is one of them already. */
+  faulted: boolean;
   /** A key has been pressed at all: until then the player may still be reading. */
   started: boolean;
   satisfied: boolean;
@@ -139,6 +151,9 @@ export interface ExerciseProgress {
   total: number;
   satisfied: boolean;
 }
+
+/** Every key there is: a light-up keyboard shows keys the screen may not. */
+export const WHOLE_PIANO: MidiRange = { lowMidi: FULL_RANGE_LOW, highMidi: FULL_RANGE_HIGH };
 
 export interface MidiRange {
   lowMidi: number;
@@ -157,6 +172,8 @@ export function initExercise(): ExerciseState {
     wrongOctave: false,
     slips: 0,
     stuck: 0,
+    faults: 0,
+    faulted: false,
     started: false,
     satisfied: false,
   };
@@ -175,20 +192,28 @@ export function reduceExercise(
   input: ExerciseInput,
 ): ExerciseState {
   if (state.satisfied) return state;
+  if (input.kind === 'lit') {
+    return state.faulted ? state : { ...state, faults: state.faults + 1, faulted: true };
+  }
   const { next, wrong } = advance(spec, state, input);
   // Time passing, with nothing to show for it, is no change at all.
   if (next === state) return state;
   const movedOn =
     doneFor(spec, next) > doneFor(spec, state) || next.timed?.origin !== state.timed?.origin;
   const stuck = movedOn ? 0 : state.stuck;
+  const faulted = !movedOn && state.faulted;
   // Nothing but a press touches the mark; the next one replaces it.
-  if (input.kind !== 'press') return stuck === next.stuck ? next : { ...next, stuck };
+  if (input.kind !== 'press') {
+    return stuck === next.stuck && faulted === next.faulted ? next : { ...next, stuck, faulted };
+  }
   return {
     ...next,
     wrongMidi: wrong ? input.midi : null,
     wrongOctave: wrong && isOctaveSlip(spec, state, input.midi),
     slips: state.slips + (wrong ? 1 : 0),
     stuck: wrong ? stuck + 1 : stuck,
+    faults: state.faults + (wrong && !faulted ? 1 : 0),
+    faulted: faulted || wrong,
     started: true,
   };
 }
@@ -199,7 +224,7 @@ interface Advanced {
   wrong: boolean;
 }
 
-function advance(spec: ExerciseSpec, state: ExerciseState, input: ExerciseInput): Advanced {
+function advance(spec: ExerciseSpec, state: ExerciseState, input: PlayedInput): Advanced {
   const line = timedLineOf(spec);
   if (line) return advanceTimed(line, state, input);
   if (input.kind === 'tick') return { next: state, wrong: false };
@@ -739,7 +764,7 @@ function timedLineOf(spec: ExerciseSpec): TimedLine | null {
 }
 
 /** A release says nothing about where in the bar you are, and nor does the pedal. */
-function advanceTimed(line: TimedLine, state: ExerciseState, input: ExerciseInput): Advanced {
+function advanceTimed(line: TimedLine, state: ExerciseState, input: PlayedInput): Advanced {
   if (input.kind === 'tick') {
     const timed = tickTimed(line, state.timed, input.atBeats);
     if (timed === state.timed) return { next: state, wrong: false };

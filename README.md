@@ -91,6 +91,7 @@ Service workers, installation, `navigator.share`, and persistent storage all req
 - Paused practice offers **Return to practice** instead of Resume. Continue from Play, where the highlighted notes are visible.
 - Select a personal take's title on Play to rename it. Enter saves and Escape cancels; library titles stay fixed. Takes also supports title search.
 - Learn shows the available lesson count for the selected level. Expand **Upcoming lessons** to see the remaining curriculum.
+- In a lesson, **Listen** lights each key as it sounds, a wrong key turns red and is named, and the next key lights when you are stuck. A slip keeps your place; with the click, the music runs on and the lesson says at the end how many notes were in time. Each step earns up to three stars and keeps your best, and a finished chapter shows its stars, the steps worth another go and the next chapter.
 - Settings comes in four sections — **Sound** (the pianos, volume, reverb, playback), **Playing** (touch, MIDI keyboard, game controller), **Display** (the keys, theme, language) and **App** (install, updates, storage, diagnostics, reset) — and opens on the one used last.
 - A badge on Settings indicates a waiting update, which Settings offers above its sections; Settings → App shows the running build's commit and date. Updates still apply only when you choose at a safe time.
 

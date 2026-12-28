@@ -3,6 +3,7 @@ import { useMessages } from '@/i18n/i18nContext';
 import type { Messages } from '@/i18n/types';
 import { KeyboardDiagram } from './KeyboardDiagram';
 import { StaffSnippet } from './StaffSnippet';
+import { StepStars } from './StepStars';
 import { noteLabel } from './noteLabel';
 import type { LearnPhrase } from './types';
 import { QUIZ_HIGH_MIDI, QUIZ_LOW_MIDI, type QuizSession } from './useQuiz';
@@ -159,13 +160,17 @@ export function QuizPanel({ session, onHear, hearing }: QuizPanelProps) {
           );
         })}
       </div>
-      <p className="learn-quiz__status" role="status">
+      <p
+        className={session.satisfied ? 'learn-quiz__status is-done' : 'learn-quiz__status'}
+        role="status"
+      >
         {session.satisfied
           ? m.learn.exerciseDone
           : session.wrong !== null
             ? correctionFor(session, m)
             : m.learn.progress({ done: session.done, total: session.total })}
       </p>
+      {session.stars ? <StepStars stars={session.stars} onAgain={session.reset} /> : null}
     </div>
   );
 }

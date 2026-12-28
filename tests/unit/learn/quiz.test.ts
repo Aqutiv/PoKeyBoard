@@ -86,6 +86,32 @@ describe('useQuiz', () => {
     expect(result.current.done).toBe(5);
   });
 
+  it('earns its stars by the rounds right first time, and can be asked again', () => {
+    const { result } = renderHook(() => useQuiz(step));
+    const right = (round: number) => quizPitchClassAt(WHITE, round);
+    const answerAll = (slipped: readonly number[]) => {
+      for (let round = 0; round < 5; round += 1) {
+        const wrong = WHITE.filter((pc) => pc !== right(round));
+        // Two wrong answers to one question are one question missed.
+        if (slipped.includes(round)) {
+          act(() => result.current.answer(wrong[0]!));
+          act(() => result.current.answer(wrong[1]!));
+        }
+        expect(result.current.stars).toBeNull();
+        act(() => result.current.answer(right(round)));
+      }
+    };
+    answerAll([1]);
+    expect(result.current.stars).toBe(2);
+    act(() => result.current.reset());
+    expect(result.current).toMatchObject({ done: 0, satisfied: false, stars: null });
+    answerAll([]);
+    expect(result.current.stars).toBe(3);
+    act(() => result.current.reset());
+    answerAll([0, 3]);
+    expect(result.current.stars).toBe(1);
+  });
+
   it('ignores answers once satisfied', () => {
     const { result } = renderHook(() => useQuiz(step));
     for (let round = 0; round < 5; round += 1) {

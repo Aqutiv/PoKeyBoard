@@ -5,11 +5,15 @@ import {
   initExercise,
   progressOf,
   reduceExercise,
+  targetMidisFor,
+  timedResult,
+  WHOLE_PIANO,
   type ExerciseInput,
   type ExerciseProgress,
   type ExerciseState,
 } from './exerciseMatcher';
 import type { ExerciseSpec } from './exerciseSpec';
+import { starsForFaults, starsForTally, type Stars } from './stars';
 
 /** Long enough to think, short enough not to feel abandoned. */
 const HINT_AFTER_MS = 15_000;
@@ -72,6 +76,8 @@ export interface ExerciseGuideOptions {
   patience?: GuidePatience;
   /** A demo is playing: listening is not being stuck, so the guide waits. */
   listening?: boolean;
+  /** The player asked to be shown: every key due is lit until it is played. */
+  hinted?: boolean;
 }
 
 export interface ExerciseSession {
@@ -81,8 +87,12 @@ export interface ExerciseSession {
   guideOn: boolean;
   hintAvailable: boolean;
   skipAvailable: boolean;
+  /** What it earned, once it is done. */
+  stars: Stars | null;
   reset: () => void;
 }
+
+const LIT: ExerciseInput = { kind: 'lit' };
 
 /**
  * Drive one exercise from live keyboard input.
@@ -97,7 +107,7 @@ export function useExercise(
   /** Converts an audio-clock time to fractional click beats; `null` when no
    *  click is running. Must be referentially stable — see `LessonClick`. */
   beatsAt?: (audioTimeSeconds: number) => number | null,
-  { patience: givenPatience, listening = false }: ExerciseGuideOptions = {},
+  { patience: givenPatience, listening = false, hinted = false }: ExerciseGuideOptions = {},
 ): ExerciseSession {
   const guide = givenPatience ?? (spec ? guidePatienceFor(spec) : FIND_PATIENCE);
   const [state, setState] = useState<ExerciseState>(initExercise);
@@ -251,11 +261,36 @@ export function useExercise(
   if (pausedAt !== null && (pausedAt.spec !== spec || pausedAt.done !== done)) setPausedAt(null);
   const outOfTime = pausedAt !== null && pausedAt.spec === spec && pausedAt.done === done;
 
+  const guideOn =
+    spec !== null && !satisfied && !listening && (current.stuck >= guide.slips || outOfTime);
+
+  // A note shown is not a note found, and costs the step's third star. Except
+  // the one a line opens on, lit because the player was still reading: help
+  // that came before they began says nothing of how they played.
+  const stillReading = !current.started && guide === LINE_PATIENCE;
+  if (
+    spec !== null &&
+    !satisfied &&
+    !current.faulted &&
+    (hinted || (guideOn && !stillReading)) &&
+    // A step that takes any key has none to light.
+    targetMidisFor(spec, current, WHOLE_PIANO).size > 0
+  ) {
+    setState((latest) => reduceExercise(spec, latest, LIT));
+  }
+
+  const tally = timedResult(current);
+  const stars = !satisfied
+    ? null
+    : tally
+      ? starsForTally(tally)
+      : starsForFaults(current.faults, progress.total);
+
   return {
     state: current,
     progress,
-    guideOn:
-      spec !== null && !satisfied && !listening && (current.stuck >= guide.slips || outOfTime),
+    guideOn,
+    stars,
     hintAvailable: !satisfied && patience.stage >= 1,
     skipAvailable: !satisfied && patience.stage >= 2,
     reset,

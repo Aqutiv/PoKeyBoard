@@ -35,7 +35,10 @@ async function openChapter(page: Page, title: string, level?: string): Promise<v
   // it lands — so a range shifted before that would be silently snapped back.
   // Attached, not visible: a short landscape screen hides an exercise's heading
   // by design, and all this waits for is the chapter module having landed.
-  await page.locator('.learn-card__heading').waitFor({ state: 'attached', timeout: 30_000 });
+  // A finished chapter opens on its closing card, which has its own.
+  await page
+    .locator('.learn-card__heading, .learn-finish__heading')
+    .waitFor({ state: 'attached', timeout: 30_000 });
 }
 
 async function openChapterOne(page: Page): Promise<void> {
@@ -1043,10 +1046,12 @@ async function openChapterAt(
   chapterId: string,
   step: number,
   level?: string,
+  /** What else its record holds: the stars of steps already played, say. */
+  record: { done?: boolean; stars?: Record<string, number> } = {},
 ): Promise<void> {
   await gotoLearn(page);
   await page.evaluate(
-    ({ id, seeded }) =>
+    ({ id, seeded, record }) =>
       new Promise<void>((resolve, reject) => {
         const open = indexedDB.open('pokeyboard');
         open.onerror = () => reject(open.error);
@@ -1057,7 +1062,7 @@ async function openChapterAt(
             .objectStore('metadata')
             .put({
               key: 'learnProgress',
-              value: { v: 1, chapters: { [id]: { step: seeded, done: false } } },
+              value: { v: 1, chapters: { [id]: { step: seeded, done: false, ...record } } },
             });
           request.onerror = () => reject(request.error);
           request.onsuccess = () => {
@@ -1066,7 +1071,7 @@ async function openChapterAt(
           };
         };
       }),
-    { id: chapterId, seeded: step },
+    { id: chapterId, seeded: step, record },
   );
   await page.reload();
   await openChapter(page, title, level);
@@ -1251,6 +1256,149 @@ test.describe('chapter seven', () => {
     await expect(
       page.getByRole('button', { name: `Open ${CHAPTER}` }).getByText('Completed'),
     ).toBeVisible();
+  });
+});
+
+test.describe('stars and the closing card', () => {
+  const CHAPTER = 'Your First Melody';
+  const openAt = (page: Page, step: number, record?: Parameters<typeof openChapterAt>[5]) =>
+    openChapterAt(page, CHAPTER, 'firstMelody', step, undefined, record);
+  /** The first phrase, on the computer keyboard. */
+  const PHRASE = [...'DDFGGFDSAASDDS'].map((letter) => `Key${letter}`);
+  const lit = (page: Page) => page.locator('.learn-runner__keyboard .piano-key[data-playback]');
+  const starsOf = (page: Page, within: string) => page.locator(`${within} .star-row`);
+  const finishHeading = (page: Page) => page.getByRole('heading', { name: 'Chapter complete' });
+
+  /** Every step but the first phrase's done as well as can be. */
+  const ONE_WEAK = { findPhraseOne: 1, playPhraseOne: 3, playPhraseTwo: 3, playTheMelody: 3 };
+
+  test('a slip costs a star, and playing it again can win it back', async ({ page }) => {
+    await openAt(page, 3);
+    await expect(nextButton(page)).toBeDisabled();
+    await playKey(page, 'KeyH'); // A, which the tune does not have
+    for (const code of PHRASE) await playKey(page, code);
+    await expect(progressLine(page)).toHaveText('Nicely done.');
+    await expect(starsOf(page, '.learn-done')).toHaveAccessibleName('2 of 3 stars');
+
+    await page.getByRole('button', { name: 'Play it again' }).click();
+    await expect(progressLine(page)).toHaveText('0 of 14');
+    // It was done once: nobody has to finish it again to move on.
+    await expect(nextButton(page)).toBeEnabled();
+    for (const code of PHRASE) await playKey(page, code);
+    await expect(starsOf(page, '.learn-done')).toHaveAccessibleName('3 of 3 stars');
+    await expect(page.getByRole('button', { name: 'Play it again' })).toHaveCount(0);
+
+    // The best is kept with the step, which is there to be played afresh.
+    await nextButton(page).click();
+    await page.getByRole('button', { name: 'Back' }).click();
+    await expect(progressLine(page)).toHaveText('0 of 14');
+    await expect(starsOf(page, '.learn-runner__step')).toHaveAccessibleName('3 of 3 stars');
+    await expect(nextButton(page)).toBeEnabled();
+  });
+
+  test('closes a chapter on its stars, and lets a weak step be played again', async ({ page }) => {
+    await openAt(page, 9, { stars: ONE_WEAK });
+    await page.getByRole('button', { name: 'Finish' }).click();
+    await expect(finishHeading(page)).toBeVisible();
+    await expect(starsOf(page, '.learn-finish >')).toHaveAccessibleName('2 of 3 stars');
+    // The flourish lights its keys, as a demo does.
+    await expect(lit(page)).not.toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Find the notes first' }).click();
+    await expect(page.getByRole('heading', { name: 'Find the notes first' })).toBeVisible();
+    await expect(page.getByText('Step 4 of 10')).toBeVisible();
+    // A look at another tab does not lose the place.
+    await nav(page).getByRole('button', { name: 'Library' }).click();
+    await expect(page.getByRole('group', { name: 'Library folder' })).toBeVisible();
+    await nav(page).getByRole('button', { name: 'Learn' }).click();
+    await expect(page.getByRole('heading', { name: 'Find the notes first' })).toBeVisible();
+    await expect(page.locator('section[data-piano-ready="true"]')).toBeVisible();
+
+    for (const code of PHRASE) await playKey(page, code);
+    await expect(starsOf(page, '.learn-done')).toHaveAccessibleName('3 of 3 stars');
+    await page.getByRole('button', { name: 'Done' }).click();
+    await expect(finishHeading(page)).toBeVisible();
+    await expect(starsOf(page, '.learn-finish >')).toHaveAccessibleName('3 of 3 stars');
+    await expect(page.locator('.learn-finish__step')).toHaveCount(0);
+  });
+
+  test('forgets being shown a step once it is left for the closing card', async ({ page }) => {
+    // "Show me" is only offered after fifteen seconds, and this waits them out.
+    test.slow();
+    await openAt(page, 9, { done: true, stars: ONE_WEAK });
+    const weak = page.getByRole('button', { name: 'Find the notes first' });
+    await weak.click();
+    await page.getByRole('button', { name: 'Show me' }).click({ timeout: 30_000 });
+    await expect(page.locator('.learn-runner__keyboard .piano-key.is-target')).not.toHaveCount(0);
+    await page.getByRole('button', { name: 'Done' }).click();
+    await expect(finishHeading(page)).toBeVisible();
+
+    await weak.click();
+    await expect(progressLine(page)).toHaveText('0 of 14');
+    for (const code of PHRASE) await playKey(page, code);
+    await expect(starsOf(page, '.learn-done')).toHaveAccessibleName('3 of 3 stars');
+  });
+
+  test('opens a finished chapter on its closing card, and goes on to the next', async ({
+    page,
+  }) => {
+    await openAt(page, 9, { stars: ONE_WEAK });
+    await page.getByRole('button', { name: 'Finish' }).click();
+    await page.getByRole('button', { name: 'Back to lessons' }).click();
+    const item = page.getByRole('button', { name: `Open ${CHAPTER}` });
+    await expect(item.getByText('Completed')).toBeVisible();
+    await expect(item.locator('.star-row')).toHaveAccessibleName('2 of 3 stars');
+
+    await item.click();
+    await expect(finishHeading(page)).toBeVisible();
+    await page.getByRole('button', { name: 'Start from the beginning' }).click();
+    await expect(page.getByText('Step 1 of 10')).toBeVisible();
+    await page.getByRole('button', { name: 'Close chapter' }).click();
+
+    await item.click();
+    await page.getByRole('button', { name: 'Next: The C Major Scale' }).click();
+    await expect(page.getByRole('heading', { name: 'The C Major Scale' })).toBeVisible();
+    await expect(page.getByText('Step 1 of')).toBeVisible();
+  });
+
+  test('opens a chapter finished before there were stars without grading it', async ({ page }) => {
+    await openAt(page, 9, { done: true });
+    await expect(finishHeading(page)).toBeVisible();
+    await expect(starsOf(page, '.learn-finish >')).toHaveCount(0);
+    await expect(page.locator('.learn-finish__step')).toHaveCount(3);
+  });
+
+  /** Whether any key lights, from now until well after a ripple would be over. */
+  const anyLitSoon = (page: Page): Promise<boolean> =>
+    page.evaluate(
+      () =>
+        new Promise<boolean>((resolve) => {
+          const until = performance.now() + 1500;
+          const look = () => {
+            if (document.querySelector('.piano-key[data-playback]')) resolve(true);
+            else if (performance.now() > until) resolve(false);
+            else requestAnimationFrame(look);
+          };
+          look();
+        }),
+    );
+
+  test('runs a light up the keys when a step is done, unless motion is reduced', async ({
+    page,
+  }) => {
+    await openAt(page, 3);
+    for (const code of PHRASE.slice(0, -1)) await playKey(page, code);
+    const [rippled] = await Promise.all([anyLitSoon(page), playKey(page, PHRASE.at(-1)!)]);
+    expect(rippled).toBe(true);
+    await expect(lit(page)).toHaveCount(0);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await nextButton(page).click();
+    await page.getByRole('button', { name: 'Back' }).click();
+    for (const code of PHRASE.slice(0, -1)) await playKey(page, code);
+    const [again] = await Promise.all([anyLitSoon(page), playKey(page, PHRASE.at(-1)!)]);
+    expect(again).toBe(false);
+    await expect(progressLine(page)).toHaveText('Nicely done.');
   });
 });
 

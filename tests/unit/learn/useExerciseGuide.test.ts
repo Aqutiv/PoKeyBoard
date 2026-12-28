@@ -110,3 +110,67 @@ describe('the guide light', () => {
     expect(result.current.guideOn).toBe(true);
   });
 });
+
+describe('the stars a line earns', () => {
+  const EIGHT: ExerciseSpec = { kind: 'sequence', pitchClasses: [0, 2, 4, 5, 7, 9, 11, 0] };
+  const SCALE = [60, 62, 64, 65, 67, 69, 71, 72];
+
+  it('is three for a clean one, and nothing until it is done', () => {
+    const { result } = renderHook(() => useExercise(EIGHT));
+    for (const midi of SCALE.slice(0, 7)) tap(midi);
+    expect(result.current.stars).toBeNull();
+    tap(72);
+    expect(result.current.stars).toBe(3);
+    act(() => result.current.reset());
+    expect(result.current.stars).toBeNull();
+  });
+
+  it('counts a note once, however often it slipped and whatever lit it', () => {
+    const { result } = renderHook(() => useExercise(EIGHT));
+    tap(60);
+    // Three wrong keys, and the guide light they bring: one note's trouble.
+    for (const midi of [61, 63, 66]) tap(midi);
+    expect(result.current.guideOn).toBe(true);
+    for (const midi of SCALE.slice(1)) tap(midi);
+    expect(result.current.stars).toBe(2);
+  });
+
+  it('counts a note the guide lit, though no key was wrong', () => {
+    const { result } = renderHook(() => useExercise(EIGHT));
+    tap(60);
+    wait(5_100);
+    tap(62);
+    wait(5_100);
+    for (const midi of SCALE.slice(2)) tap(midi);
+    // Two of eight is past one in five.
+    expect(result.current.stars).toBe(1);
+  });
+
+  it('does not charge for a light that came while the step was being read', () => {
+    const { result } = renderHook(() => useExercise(EIGHT));
+    wait(16_000);
+    expect(result.current.guideOn).toBe(true);
+    for (const midi of SCALE) tap(midi);
+    expect(result.current.stars).toBe(3);
+    // Where one key is the whole question, the light was the answer.
+    const find = renderHook(() => useExercise(FIND));
+    wait(16_000);
+    tap(60);
+    expect(find.result.current.stars).toBe(2);
+  });
+
+  it('charges every note played with "Show me" on', () => {
+    const { result } = renderHook(() => useExercise(EIGHT, undefined, { hinted: true }));
+    for (const midi of SCALE) tap(midi);
+    expect(result.current.stars).toBe(1);
+  });
+
+  it('has nothing to charge where any key will do', () => {
+    const any: ExerciseSpec = { kind: 'distinctKeys', count: 2 };
+    const { result } = renderHook(() => useExercise(any, undefined, { hinted: true }));
+    tap(60);
+    wait(11_000);
+    tap(62);
+    expect(result.current.stars).toBe(3);
+  });
+});
