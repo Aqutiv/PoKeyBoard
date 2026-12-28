@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { drillRoundAt, type DrillRound } from './drill';
 import type { ExerciseProgress } from './exerciseMatcher';
 import type { ExerciseSpec } from './exerciseSpec';
+import { starsForFaults, type Stars } from './stars';
 import type { DrillStep } from './types';
 import {
   FIND_PATIENCE,
@@ -34,6 +35,10 @@ export interface DrillSession {
   progress: ExerciseProgress;
   /** The rounds asked first are done, and it is asking the slipped ones again. */
   repeating: boolean;
+  /** What it earned, by the rounds right first time, once it is done. */
+  stars: Stars | null;
+  /** Ask it all again, from the first round. */
+  reset: () => void;
 }
 
 /**
@@ -48,22 +53,32 @@ export interface DrillSession {
  * key always counts, so nobody is held up, but pressing every key until one
  * works doubles the drill rather than finishing it.
  */
-export function useDrill(step: DrillStep | null): DrillSession {
+export function useDrill(
+  step: DrillStep | null,
+  /** The round "Show me" was pressed for, by its exercise. */
+  hintedSpec: ExerciseSpec | null = null,
+): DrillSession {
   /** The rounds to ask, by number: the drill's own, then those that slipped. */
   const [asked, setAsked] = useState(() => roundsOf(step));
   /** Where in `asked` the drill has got to. */
   const [round, setRound] = useState(0);
   /** The round whose answer is being held on screen; -1 when none is. */
   const [scored, setScored] = useState(-1);
+  /** Rounds that took a wrong key or a light, the first time they were asked. */
+  const [faults, setFaults] = useState(0);
 
   // Same render-phase reset the other Learn hooks use: an effect would paint
   // the new step once against the previous one's score.
   const [activeStep, setActiveStep] = useState(step);
-  if (activeStep !== step) {
-    setActiveStep(step);
+  const reset = () => {
     setAsked(roundsOf(step));
     setRound(0);
     setScored(-1);
+    setFaults(0);
+  };
+  if (activeStep !== step) {
+    setActiveStep(step);
+    reset();
   }
 
   const total = asked.length;
@@ -82,6 +97,7 @@ export function useDrill(step: DrillStep | null): DrillSession {
 
   const play = useExercise(current?.spec ?? null, undefined, {
     patience: round === 0 ? FIND_PATIENCE : NEXT_ROUND_PATIENCE,
+    hinted: hintedSpec !== null && hintedSpec === current?.spec,
   });
 
   // Mark the round answered in render, so the readout ticks on the same frame
@@ -89,6 +105,7 @@ export function useDrill(step: DrillStep | null): DrillSession {
   const holding = scored === round && !satisfied;
   if (play.progress.satisfied && !satisfied && scored !== round) {
     setScored(round);
+    if (play.state.faults > 0 && !repeating) setFaults(faults + 1);
     // Once, not until it is clean: a drill has to end.
     if (play.state.slips > 0 && !repeating && question !== undefined) {
       setAsked([...asked, question]);
@@ -114,5 +131,7 @@ export function useDrill(step: DrillStep | null): DrillSession {
       ? { done: Math.min(round + (holding ? 1 : 0), total), total, satisfied }
       : IDLE_PROGRESS,
     repeating: repeating && !satisfied,
+    stars: step && satisfied ? starsForFaults(faults, step.rounds) : null,
+    reset,
   };
 }

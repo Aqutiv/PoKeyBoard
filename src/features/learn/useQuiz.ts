@@ -13,6 +13,7 @@ import {
 import { DEFAULT_STAFF_BASE_MIDI, MINOR_SCALE_STEPS } from './drill';
 import type { NoteSpelling } from './noteLabel';
 import { roundEntryAt } from './rounds';
+import { starsForFaults, type Stars } from './stars';
 import { signaturePhrase, singleNotePhrase, staffModeFor } from './staffPhrase';
 import type { LearnPhrase, QuizQuestion, QuizStep } from './types';
 
@@ -80,6 +81,10 @@ export interface QuizSession {
    */
   keys: readonly number[] | null;
   answer: (choice: QuizChoice) => void;
+  /** What it earned, by the rounds right first time, once it is done. */
+  stars: Stars | null;
+  /** Ask it all again, from the first round. */
+  reset: () => void;
 }
 
 /** Which entry of the pool round `round` asks about. See `rounds.ts`. */
@@ -263,15 +268,21 @@ export function useQuiz(step: QuizStep | null): QuizSession {
   const [wrong, setWrong] = useState<QuizChoice | null>(null);
   /** The last round whose sound was played; -1 before any. */
   const [heardRound, setHeardRound] = useState(-1);
+  /** Rounds answered wrong before they were answered right. */
+  const [faults, setFaults] = useState(0);
 
   // Same render-phase reset as useExercise: an effect would paint the new step
   // once against the previous step's score.
   const [activeStep, setActiveStep] = useState(step);
-  if (activeStep !== step) {
-    setActiveStep(step);
+  const reset = (): void => {
     setRound(0);
     setWrong(null);
     setHeardRound(-1);
+    setFaults(0);
+  };
+  if (activeStep !== step) {
+    setActiveStep(step);
+    reset();
   }
 
   const question = step?.question;
@@ -293,6 +304,7 @@ export function useQuiz(step: QuizStep | null): QuizSession {
       setRound((current) => current + 1);
       setWrong(null);
     } else {
+      if (wrong === null) setFaults((current) => current + 1);
       setWrong(choice);
     }
   };
@@ -315,5 +327,7 @@ export function useQuiz(step: QuizStep | null): QuizSession {
     signature: asked.signature,
     keys: asked.keys,
     answer,
+    stars: satisfied ? starsForFaults(faults, total) : null,
+    reset,
   };
 }

@@ -31,7 +31,9 @@ point, and 15 s before the first press (`useExercise.ts`). It goes out once that
 A key in one octave only is lit here even while the screen shows another stretch of the piano.
 
 While a lesson's demo plays, its marks step back to dim, so the key being played stands out from
-the scale pictured around it. An ear quiz lights nothing as it plays.
+the scale pictured around it. An ear quiz lights nothing as it plays. A step done runs a gold light
+up every octave for half a second, C to B, through the same channel (`celebration.ts`): 60 ms a key,
+since the keyboard takes an update every 40 ms at most. Reduced motion leaves it out.
 
 Keys held on the PartyKeys itself light white. The firmware draws that over any host colour, and
 the host colour comes back on release. Notes outside the 36 keys aren't drawn. The keyboard's

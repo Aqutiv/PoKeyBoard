@@ -6,9 +6,11 @@ import { findLearnChapter, LEARN_CHAPTERS } from '@/features/learn/chapters';
 import {
   chapterStatus,
   chapterStep,
+  chapterStepStars,
   EMPTY_LEARN_PROGRESS,
   withChapterDone,
   withChapterStep,
+  withStepStars,
 } from '@/features/learn/progress';
 
 const chapterOne = findLearnChapter('meetTheKeyboard');
@@ -52,6 +54,36 @@ describe('chapterStatus', () => {
   });
 });
 
+describe('stars', () => {
+  const ID = 'meetTheKeyboard';
+
+  it('keeps the best of each step, and the very same record when nothing is won', () => {
+    const two = withStepStars(EMPTY_LEARN_PROGRESS, ID, 'pressAnything', 2);
+    expect(chapterStepStars(ID, two)).toEqual({ pressAnything: 2 });
+    expect(withStepStars(two, ID, 'pressAnything', 1)).toBe(two);
+    expect(withStepStars(two, ID, 'pressAnything', 2)).toBe(two);
+    const three = withStepStars(two, ID, 'pressAnything', 3);
+    expect(chapterStepStars(ID, three)).toEqual({ pressAnything: 3 });
+  });
+
+  it('keeps the best a chapter came to', () => {
+    const three = withChapterDone(EMPTY_LEARN_PROGRESS, ID, 3);
+    expect(withChapterDone(three, ID, 1).chapters[ID]?.rating).toBe(3);
+    expect(withChapterDone(three, ID).chapters[ID]?.rating).toBe(3);
+  });
+
+  it('carries them through every other change to the record', () => {
+    const starred = withStepStars(EMPTY_LEARN_PROGRESS, ID, 'pressAnything', 2);
+    const later = withChapterStep(withChapterDone(starred, ID, 2), ID, 4);
+    expect(later.chapters[ID]).toEqual({
+      step: 4,
+      done: true,
+      stars: { pressAnything: 2 },
+      rating: 2,
+    });
+  });
+});
+
 describe('learn progress repository', () => {
   beforeEach(async () => {
     await db.metadata.clear();
@@ -65,6 +97,16 @@ describe('learn progress repository', () => {
     const progress = withChapterStep(EMPTY_LEARN_PROGRESS, 'meetTheKeyboard', 4);
     await saveLearnProgress(progress);
     expect(await loadLearnProgress()).toEqual(progress);
+  });
+
+  it('loads a record from before there were stars, and saves one with them', async () => {
+    const old = { v: 1, chapters: { meetTheKeyboard: { step: 9, done: true } } };
+    await setMetadata(META_LEARN_PROGRESS, old);
+    const loaded = await loadLearnProgress();
+    expect(loaded).toEqual(old);
+    const starred = withStepStars(loaded, 'meetTheKeyboard', 'pressAnything', 3);
+    await saveLearnProgress(starred);
+    expect(await loadLearnProgress()).toEqual(starred);
   });
 
   it('starts over rather than throwing on a corrupted record', async () => {

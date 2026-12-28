@@ -7,22 +7,22 @@ import {
 } from '@/app/hooks/useAudioEngine';
 import { useMediaQuery } from '@/app/hooks/useMediaQuery';
 import { useRouter } from '@/app/routerContext';
-import {
-  FULL_RANGE_HIGH,
-  FULL_RANGE_LOW,
-  whiteKeyCount,
-} from '@/features/keyboard/keyboardGeometry';
+import { whiteKeyCount } from '@/features/keyboard/keyboardGeometry';
 import { PianoKeyboard } from '@/features/keyboard/PianoKeyboard';
 import { majorTonicName } from '@/features/notation/keySignature';
 import { isBusyState } from '@/features/transport/transportMachine';
 import { transportController } from '@/features/transport/transportController';
 import { useI18n } from '@/i18n/i18nContext';
 import type { Messages } from '@/i18n/types';
+import { ChapterFinish } from './ChapterFinish';
 import { CircleOfFifths } from './CircleOfFifths';
 import { KeyboardDiagram } from './KeyboardDiagram';
 import { QuizPanel } from './QuizPanel';
 import { StaffSnippet } from './StaffSnippet';
-import { findLearnChapter } from './chapters';
+import { StarRow } from './StarRow';
+import { StepStars } from './StepStars';
+import { FLOURISH, isRipple, RIPPLE_MS, rippleAt } from './celebration';
+import { findLearnChapter, nextLearnChapter } from './chapters';
 import { loadChapterProse } from './content';
 import type { ChapterProse } from './content/types';
 import { playPhrase, stopDemo, type ScheduledDemo } from './demo';
@@ -39,9 +39,19 @@ import {
   struckNoteIds,
   targetMidisFor,
   timedResult,
+  WHOLE_PIANO,
   type MidiRange,
 } from './exerciseMatcher';
-import { chapterStep, withChapterDone, withChapterStep, type LearnProgress } from './progress';
+import {
+  chapterStep,
+  chapterStepStars,
+  withChapterDone,
+  withChapterStep,
+  withStepStars,
+  type LearnProgress,
+} from './progress';
+import { getOpenPlace, setOpenPlace, type LessonPlace } from './session';
+import { chapterStars, weakSteps } from './stars';
 import type { LearnChapter, LearnChapterId, LearnPhrase, LearnStep } from './types';
 import { useDemoLights } from './useDemoLights';
 import { useDrill } from './useDrill';
@@ -57,7 +67,9 @@ const LESSON_TIME_SIGNATURE = { numerator: 4, denominator: 4 } as const;
 const LISTEN_LEAD_S = 0.25;
 const EMPTY_TARGETS: ReadonlySet<number> = new Set();
 const NO_WRONG: ReadonlySet<number> = new Set();
-const WHOLE_PIANO: MidiRange = { lowMidi: FULL_RANGE_LOW, highMidi: FULL_RANGE_HIGH };
+const NO_STEPS: readonly LearnStep[] = [];
+/** Lets the closing card land before the flourish does. */
+const FLOURISH_AFTER_MS = 150;
 
 /**
  * What a drill round asks for, in words. A reading round asks with its
@@ -132,6 +144,8 @@ interface ChapterRunnerProps {
   progress: LearnProgress;
   onProgress: (next: LearnProgress) => void;
   onClose: () => void;
+  /** Go straight on to another chapter, from this one's closing card. */
+  onOpenChapter: (id: LearnChapterId) => void;
 }
 
 /**
@@ -143,7 +157,13 @@ interface ChapterRunnerProps {
  * would clear the first one's sustain. Never mounting them together is the
  * only fix that needs no changes to `PianoKeyboard`'s ownership model.
  */
-export function ChapterRunner({ chapterId, progress, onProgress, onClose }: ChapterRunnerProps) {
+export function ChapterRunner({
+  chapterId,
+  progress,
+  onProgress,
+  onClose,
+  onOpenChapter,
+}: ChapterRunnerProps) {
   const { m, language } = useI18n();
   const { navigate } = useRouter();
   const meta = findLearnChapter(chapterId);
@@ -155,6 +175,10 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   // that never moves, without reading a ref during render.
   const [openingIndex] = useState(() => chapterStep(chapterId, progress));
   const [index, setIndex] = useState(openingIndex);
+  // A finished chapter opens on how it went, not on its last page.
+  const [place, setPlace] = useState<LessonPlace>(
+    () => getOpenPlace() ?? (progress.chapters[chapterId]?.done ? 'card' : 'steps'),
+  );
   const [anchorMidi, setAnchorMidi] = useState(DEFAULT_ANCHOR_MIDI);
   const [range, setRange] = useState<MidiRange>({ lowMidi: 60, highMidi: 72 });
   /** The exercise, or the drill round, that "Show me" was pressed for. */
@@ -200,8 +224,10 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
     };
   }, [chapterId, language, meta, openingIndex]);
 
-  const steps = chapter?.steps ?? [];
-  const step: LearnStep | undefined = steps[Math.min(index, steps.length - 1)];
+  const steps = chapter?.steps ?? NO_STEPS;
+  // The closing card is no step: nothing is asked, clicked or listened to on it.
+  const onCard = place === 'card';
+  const step: LearnStep | undefined = onCard ? undefined : steps[Math.min(index, steps.length - 1)];
   const spec = step?.kind === 'exercise' ? step.spec : null;
 
   const loadProgress = useSampleLoadProgress();
@@ -221,9 +247,12 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   const tempo = step?.tempo ?? DEFAULT_LESSON_BPM;
   const click = useLessonClick(wantsClick && pianoReady, tempo, LESSON_TIME_SIGNATURE);
 
-  const exercise = useExercise(spec, click.beatsAt, { listening: demoPlaying });
+  const exercise = useExercise(spec, click.beatsAt, {
+    listening: demoPlaying,
+    hinted: spec !== null && hintedSpec === spec,
+  });
   const quiz = useQuiz(step?.kind === 'quiz' ? step : null);
-  const drill = useDrill(step?.kind === 'drill' ? step : null);
+  const drill = useDrill(step?.kind === 'drill' ? step : null, hintedSpec);
   // The same hook the piano lights its own keys from, so the stave and the
   // keyboard under it agree by construction rather than by coincidence. It
   // excludes scheduled playback: a demo lights through `useDemoLights`, apart
@@ -306,6 +335,13 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   // A chord is in and waits on the pedal: say which way it has to go.
   const sustainDown = useSustainDown();
 
+  // Said once, here, so the page and what a visit to another tab comes back
+  // to can never disagree.
+  const moveTo = useCallback((next: LessonPlace) => {
+    setPlace(next);
+    setOpenPlace(next);
+  }, []);
+
   const goTo = useCallback(
     (next: number) => {
       setIndex(next);
@@ -315,10 +351,24 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   );
 
   const isLast = steps.length > 0 && index >= steps.length - 1;
+  const replaying = place === 'replay';
+
+  // What this step earned just now, and the best each step ever has.
+  const stars = exercise.stars ?? drill.stars ?? quiz.stars;
+  const earned = chapterStepStars(chapterId, progress);
+  const best = step ? earned[step.id] : undefined;
+  const stepId = step?.id;
+  useEffect(() => {
+    if (stars === null || stepId === undefined) return;
+    const next = withStepStars(progress, chapterId, stepId, stars);
+    if (next !== progress) onProgress(next);
+  }, [stars, stepId, progress, chapterId, onProgress]);
 
   // A switch, not a ternary chain ending in `true`: a new step kind that
   // nobody remembered to gate would otherwise be silently free to advance.
   const canAdvance = ((): boolean => {
+    // Done before, and only being done better: nothing holds the player here.
+    if (best !== undefined || replaying) return true;
     switch (step?.kind) {
       case 'exercise':
         return exercise.progress.satisfied || exercise.skipAvailable;
@@ -332,10 +382,19 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
     }
   })();
 
+  const rating = progress.chapters[chapterId]?.rating;
+  /** The chapter is done, for what its steps have earned. True if that is its best yet. */
+  const complete = useCallback((): boolean => {
+    const next = chapterStars(steps, earned);
+    onProgress(withChapterDone(progress, chapterId, next));
+    return next > (rating ?? 0);
+  }, [chapterId, earned, onProgress, progress, rating, steps]);
+
+  /** Done, and off to somewhere else: the closing card is there on the way back. */
   const finish = useCallback(() => {
-    onProgress(withChapterDone(progress, chapterId));
+    complete();
     onClose();
-  }, [chapterId, onClose, onProgress, progress]);
+  }, [complete, onClose]);
 
   const handoff = chapter?.handoff;
   // Authored tracks and Classics scores alike: a title only the authored list
@@ -382,11 +441,6 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
     );
   }, [finish, handingOff, handoff, navigate]);
 
-  const advance = useCallback(() => {
-    if (isLast) finish();
-    else goTo(index + 1);
-  }, [finish, goTo, index, isLast]);
-
   // Published for the same reason as `data-piano-ready`: a timing-gated
   // exercise is otherwise raced rather than driven. Written to the DOM rather
   // than rendered, because the click's origin is a fact about a running
@@ -411,24 +465,20 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   const listen = step?.listen;
   const demoTimer = useRef<number | undefined>(undefined);
   const demoAbort = useRef<AbortController | null>(null);
-  const stepId = step?.id;
-
   // On a phone the staff can fill the card, with the words under it out of
   // sight: how a run went comes into view when it is said, and the line does
   // again when the next run begins.
-  const resultRef = useRef<HTMLParagraphElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const shownResult = useRef({ stepId, shown: false });
-  const resultShown = timedText !== null;
+  const resultShown = timedText !== null || stars !== null;
   useEffect(() => {
     const before = shownResult.current;
     shownResult.current = { stepId, shown: resultShown };
-    const result = resultRef.current;
-    if (resultShown) result?.scrollIntoView?.({ block: 'nearest' });
-    else if (before.shown && before.stepId === stepId) {
-      const line = result?.closest('.learn-runner__card')?.querySelector('.learn-staff__canvas');
-      line?.scrollIntoView?.({ block: 'nearest' });
-    }
-  }, [stepId, resultShown]);
+    const show = (selector: string): void =>
+      cardRef.current?.querySelector(selector)?.scrollIntoView?.({ block: 'nearest' });
+    if (resultShown) show(stars === null ? '.learn-exercise__result' : '.learn-done');
+    else if (before.shown && before.stepId === stepId) show('.learn-staff__canvas');
+  }, [stepId, resultShown, stars]);
 
   // A demo belongs to its step: leaving calls off what has not sounded yet, and
   // stops one still loading from starting over the next step.
@@ -497,6 +547,68 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
   }, [listen, playDemo]);
   const onHear = useCallback((phrase: LearnPhrase) => playDemo(phrase, false), [playDemo]);
 
+  // A step done runs a light up the keys, on screen and on the piano. Not over
+  // a demo still playing, and not for someone who asked for less motion.
+  const calm = useMediaQuery('(prefers-reduced-motion: reduce)');
+  const earnedNow = stars !== null;
+  const ripples = useRef({ calm, demoPlaying });
+  useEffect(() => {
+    ripples.current = { calm, demoPlaying };
+  });
+  useEffect(() => {
+    if (!earnedNow || ripples.current.calm || ripples.current.demoPlaying) return;
+    const ripple = rippleAt(audioEngine.currentTime);
+    const over = (): void => setShownDemo((shown) => (shown === ripple ? null : shown));
+    setShownDemo(ripple);
+    const id = window.setTimeout(over, RIPPLE_MS);
+    return () => {
+      window.clearTimeout(id);
+      over();
+    };
+  }, [earnedNow, stepId]);
+
+  const [celebrating, setCelebrating] = useState(false);
+  useEffect(() => {
+    if (!celebrating) return;
+    const id = window.setTimeout(() => {
+      setCelebrating(false);
+      void playDemo(FLOURISH, true);
+    }, FLOURISH_AFTER_MS);
+    return () => window.clearTimeout(id);
+  }, [celebrating, playDemo]);
+
+  /** Onto the closing card, with a flourish if there is something to celebrate. */
+  const toCard = (celebrate: boolean): void => {
+    moveTo('card');
+    setCelebrating(celebrate);
+    setAnchorMidi(DEFAULT_ANCHOR_MIDI);
+    // Whatever step comes next is come to afresh, the one just left included.
+    setSettledStepId(null);
+    setDemoPlaying(false);
+    setShownDemo(null);
+  };
+
+  const advance = (): void => {
+    if (replaying) toCard(complete());
+    else if (isLast) {
+      complete();
+      toCard(true);
+    } else goTo(index + 1);
+  };
+  const openStep = (next: number, how: LessonPlace): void => {
+    setCelebrating(false);
+    moveTo(how);
+    goTo(next);
+  };
+  const nextChapter = nextLearnChapter(chapterId);
+
+  const playAgain = (): void => {
+    // What was shown last time has to be asked for again.
+    setHintedSpec(null);
+    if (isDrill) drill.reset();
+    else exercise.reset();
+  };
+
   const title = m.learn.chapterTitles[chapterId];
   const text = step ? prose?.[step.id] : undefined;
 
@@ -563,9 +675,12 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
         <div className="learn-runner__heading">
           <h1 className="learn-runner__title">{title}</h1>
           <p className="learn-runner__step">
-            {steps.length > 0
-              ? m.learn.stepOf({ step: index + 1, steps: steps.length })
-              : m.learn.loadingChapter}
+            {steps.length === 0
+              ? m.learn.loadingChapter
+              : onCard
+                ? m.learn.completed
+                : m.learn.stepOf({ step: index + 1, steps: steps.length })}
+            {best === undefined ? null : <StarRow stars={best} />}
           </p>
         </div>
         <button
@@ -587,8 +702,24 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
         </button>
       </header>
 
-      <div className="learn-runner__card">
-        {text ? (
+      <div className="learn-runner__card" ref={cardRef}>
+        {onCard && chapter && prose ? (
+          <ChapterFinish
+            rating={rating}
+            weak={weakSteps(steps, earned).map(({ id }) => ({
+              id,
+              heading: prose[id]?.heading ?? '',
+              stars: earned[id] ?? 0,
+            }))}
+            onReplay={(id) =>
+              openStep(
+                steps.findIndex((candidate) => candidate.id === id),
+                'replay',
+              )
+            }
+            onRestart={() => openStep(0, 'steps')}
+          />
+        ) : text ? (
           <>
             <h2 className="learn-card__heading">{text.heading}</h2>
             {text.body.map((paragraph) => (
@@ -644,7 +775,12 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
             {/* With the click this counts up on every beat, which a live region
                 would talk over: only the result below is announced. A run that
                 fell short says its own count there, so this one steps aside. */}
-            <p className="learn-exercise__progress" role={timedSpec ? undefined : 'status'}>
+            <p
+              className={
+                readout.satisfied ? 'learn-exercise__progress is-done' : 'learn-exercise__progress'
+              }
+              role={timedSpec ? undefined : 'status'}
+            >
               {!pianoReady
                 ? m.learn.loadingPiano
                 : readout.satisfied
@@ -654,7 +790,7 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
                     : m.learn.progress({ done: readout.done, total: readout.total })}
             </p>
             {timedSpec ? (
-              <p className="learn-exercise__result" role="status" ref={resultRef}>
+              <p className="learn-exercise__result" role="status">
                 {timedText}
               </p>
             ) : null}
@@ -679,6 +815,7 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
             ) : wantsShift && pianoReady && !readout.satisfied ? (
               <p className="learn-exercise__shift">{m.learn.shiftHint}</p>
             ) : null}
+            {stars === null ? null : <StepStars stars={stars} onAgain={playAgain} />}
             <div className="learn-exercise__actions">
               {/* In a drill the guide has already shown all there is to show. */}
               {playing.hintAvailable && !showingHint && !(isDrill && playing.guideOn) ? (
@@ -707,7 +844,7 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
           </div>
         ) : null}
 
-        {isLast && steps.length > 0 ? (
+        {isLast && step !== undefined && !replaying ? (
           <div className="learn-card__outro">
             {handoff && handoffName ? (
               <>
@@ -744,22 +881,42 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
       </div>
 
       <footer className="learn-runner__footer">
-        <button
-          type="button"
-          className="btn"
-          onClick={() => goTo(Math.max(0, index - 1))}
-          disabled={index === 0}
-        >
-          {m.learn.back}
-        </button>
-        <button
-          type="button"
-          className="btn btn--primary"
-          onClick={advance}
-          disabled={!canAdvance || steps.length === 0}
-        >
-          {isLast ? m.learn.finish : m.learn.next}
-        </button>
+        {onCard ? (
+          <>
+            <button type="button" className="btn" onClick={onClose}>
+              {m.learn.backToLessons}
+            </button>
+            {nextChapter ? (
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => onOpenChapter(nextChapter.id)}
+              >
+                {m.learn.nextChapter({ title: m.learn.chapterTitles[nextChapter.id] })}
+              </button>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => goTo(Math.max(0, index - 1))}
+              // One step was picked to play again: before it is the closing card.
+              disabled={index === 0 || replaying}
+            >
+              {m.learn.back}
+            </button>
+            <button
+              type="button"
+              className="btn btn--primary"
+              onClick={advance}
+              disabled={!canAdvance || steps.length === 0}
+            >
+              {replaying ? m.learn.replayDone : isLast ? m.learn.finish : m.learn.next}
+            </button>
+          </>
+        )}
       </footer>
 
       <div className="learn-runner__keyboard">
@@ -767,6 +924,7 @@ export function ChapterRunner({ chapterId, progress, onProgress, onClose }: Chap
           targetMidis={targetMidis}
           wrongMidis={wrongMidis}
           demoCues={demoLights?.keys ?? null}
+          demoIsDecoration={isRipple(shownDemo)}
           anchorMidi={anchorMidi}
           onAnchorChange={setAnchorMidi}
           // Every step starts its letter rows where it is written: an octave

@@ -449,6 +449,41 @@ the combined state of the on-screen button, Space and a MIDI pedal, rather than
 the per-source `sustain` input events, which would report a second source going
 down while the first already held the dampers up — no change to the ear.
 
+### Stars and the closing card
+
+Every step with something to do earns one to three stars (`stars.ts`), and a
+finished one never less than one:
+
+| Stars | Without the click                         | With the click                   | Drills and quizzes           |
+| ----- | ----------------------------------------- | -------------------------------- | ---------------------------- |
+| 3     | No wrong key, no guide light              | Every note in time, nothing else | Every round right first time |
+| 2     | Up to one note in five slipped or was lit | Nine notes in ten in time        | Four rounds in five          |
+| 1     | Finished                                  | Passed                           | Finished                     |
+
+- **A note is one fault at most**, however many wrong keys it took and whatever
+  lit it (`ExerciseState.faults`). One fault is always allowed for two stars, so
+  a slip in a three-note step costs a star and not two.
+- **"Show me" counts as a light** for every note played with it. The guide light
+  a line opens on does not: it came because the player was still reading. In a
+  step that asks for one key it does, since there the light is the answer.
+- **The best is kept**, per step id, in `LearnProgress` beside `step` and `done`.
+  Both `stars` and the chapter's `rating` are optional, so records from before
+  there were any still load, and neither ever drops. A step done once no longer
+  holds Next.
+- **A chapter's stars** are its share of all it could have earned: nine in ten is
+  three, six in ten is two. A skipped step counts as none.
+
+Finish leads to the closing card (`ChapterFinish.tsx`): the stars, up to three of
+the weakest steps to play again, and the next chapter. A finished chapter opens
+there rather than on its last page. `session.ts` remembers whether the player was
+on the card, playing one step again or going through them all, so a visit to
+another tab comes back to the same place. The hand-off to Play still leaves
+straight away.
+
+A step done runs a light up every octave, and a finished chapter plays a short
+flourish (`celebration.ts`). Both go through the channel a demo's lights do, so a
+light-up keyboard shows them too. Reduced motion leaves the ripple out.
+
 ---
 
 ## Standing constraints

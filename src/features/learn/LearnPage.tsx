@@ -4,7 +4,8 @@ import { useMessages } from '@/i18n/i18nContext';
 import { useSettingsStore } from '@/state/useSettingsStore';
 import { SegmentedSwitch } from '@/ui/SegmentedSwitch';
 import { ChapterRunner } from './ChapterRunner';
-import { LEARN_SECTIONS_BY_LEVEL } from './chapters';
+import { StarRow } from './StarRow';
+import { findLearnChapter, LEARN_SECTIONS_BY_LEVEL } from './chapters';
 import { LEARN_LEVEL_IDS } from './levels';
 import { chapterStatus, EMPTY_LEARN_PROGRESS, type LearnProgress } from './progress';
 import { getOpenChapter, setOpenChapter } from './session';
@@ -61,10 +62,18 @@ export function LearnPage() {
   if (openId !== null) {
     return (
       <ChapterRunner
+        // A chapter opened from another's closing card begins afresh.
+        key={openId}
         chapterId={openId}
         progress={progress}
         onProgress={persist}
         onClose={() => setOpenId(null)}
+        onOpenChapter={(id) => {
+          // The outline waits behind it at the level it belongs to.
+          const next = findLearnChapter(id);
+          if (next) setLevel(next.level);
+          setOpenId(id);
+        }}
       />
     );
   }
@@ -73,7 +82,7 @@ export function LearnPage() {
     const title = m.learn.chapterTitles[chapter.id];
     const status = chapterStatus(chapter, progress);
     const locked = status === 'comingSoon';
-    const step = progress.chapters[chapter.id]?.step ?? 0;
+    const { step = 0, rating } = progress.chapters[chapter.id] ?? {};
     return (
       <li key={chapter.id} className={`learn-item is-${status}`}>
         <button
@@ -106,6 +115,7 @@ export function LearnPage() {
           <span className="learn-item__meta">
             {locked ? m.learn.comingSoon : null}
             {status === 'completed' ? m.learn.completed : null}
+            {status === 'completed' && rating !== undefined ? <StarRow stars={rating} /> : null}
             {status === 'inProgress' ? m.learn.resumeAt({ step: step + 1 }) : null}
           </span>
         </button>

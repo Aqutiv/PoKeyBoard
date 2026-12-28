@@ -213,3 +213,9 @@ export const LEARN_SECTIONS_BY_LEVEL: Record<LearnLevelId, readonly LearnSection
 export function findLearnChapter(id: LearnChapterId): LearnChapterMeta | undefined {
   return LEARN_CHAPTERS.find((chapter) => chapter.id === id);
 }
+
+/** The chapter after this one that can be opened, into the next level if need be. */
+export function nextLearnChapter(id: LearnChapterId): LearnChapterMeta | undefined {
+  const at = LEARN_CHAPTERS.findIndex((chapter) => chapter.id === id);
+  return LEARN_CHAPTERS.slice(at + 1).find((chapter) => chapter.load !== null);
+}

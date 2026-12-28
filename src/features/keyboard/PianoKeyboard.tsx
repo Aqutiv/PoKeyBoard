@@ -201,6 +201,8 @@ interface PianoKeyboardProps {
    * plays. Not for a key bed with `playbackCues`, which draws a take there.
    */
   demoCues?: ReadonlyMap<number, KeyCue> | null;
+  /** Its keys past an edge are no notes to miss, so the edge stays dark. */
+  demoIsDecoration?: boolean;
   /**
    * Slide the key bed so a target off the visible window comes into view.
    * Training needs it — a hold on a key the user cannot see is a dead end —
@@ -239,6 +241,7 @@ export const PianoKeyboard = memo(function PianoKeyboard({
   targetMidis,
   wrongMidis,
   demoCues = null,
+  demoIsDecoration = false,
   revealTargets = false,
   anchorMidi: anchorMidiOverride,
   onAnchorChange,
@@ -710,7 +713,7 @@ export const PianoKeyboard = memo(function PianoKeyboard({
   }, [layout, m]);
 
   // A demo playing past an edge of the bed glows there, as a take does.
-  const demoMidis = demoCues ? [...demoCues.keys()] : [];
+  const demoMidis = demoCues && !demoIsDecoration ? [...demoCues.keys()] : [];
   const demoBelow = demoMidis.some((midi) => midi < layout.lowMidi);
   const demoAbove = demoMidis.some((midi) => midi > layout.highMidi);
 
