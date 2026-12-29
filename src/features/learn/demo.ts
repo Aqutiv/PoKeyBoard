@@ -6,14 +6,18 @@ import type { LearnPhrase } from './types';
 /** Enough lead time for the scheduler to place the first note cleanly. */
 const START_SLACK_S = 0.06;
 
-/** A demo on its way out of the speakers: what plays, and when. */
+/** A demo on its way to the player's ears: what plays, and when it is heard. */
 export interface ScheduledDemo {
   phrase: LearnPhrase;
   /** The phrase's notes, sorted by start, in ms from `startAudioTime`. */
   notes: readonly NoteEvent[];
-  /** When the phrase begins, on the audio clock, in seconds. */
+  /**
+   * When the phrase is heard to begin, on the audio clock, in seconds: later
+   * than it was scheduled for by the time the sound takes to come out, which
+   * through Bluetooth headphones is long enough to light the next key early.
+   */
   startAudioTime: number;
-  /** How long until its last note ends, counting any wait before it begins. */
+  /** How long until its last note is heard to end, counting any wait before it begins. */
   remainingMs: number;
 }
 
@@ -69,9 +73,14 @@ export async function playPhrase(
       'learn',
     );
   }
-  const remainingMs =
-    notes.length === 0 ? 0 : (startAudioTime - now) * 1000 + phraseDurationMs(notes);
-  return { phrase, notes, startAudioTime, remainingMs };
+  if (notes.length === 0) return { phrase, notes, startAudioTime, remainingMs: 0 };
+  const latencyMs = audioEngine.getOutputLatencyMs();
+  return {
+    phrase,
+    notes,
+    startAudioTime: startAudioTime + latencyMs / 1000,
+    remainingMs: (startAudioTime - now) * 1000 + latencyMs + phraseDurationMs(notes),
+  };
 }
 
 /**

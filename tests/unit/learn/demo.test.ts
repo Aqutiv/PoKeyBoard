@@ -38,6 +38,14 @@ describe('playPhrase', () => {
     expect(demo?.startAudioTime).toBeGreaterThan(10);
   });
 
+  it('is heard, and so lit, later by the delay of the player’s headphones', async () => {
+    vi.spyOn(audioEngine, 'getOutputLatencyMs').mockReturnValue(250);
+    const demo = await playPhrase(PHRASE, { startAtAudioTime: 12 });
+    expect(demo).toMatchObject({ startAudioTime: 12.25, remainingMs: 4_250 });
+    // The sound itself stays on the beat it was asked for.
+    expect(schedule.mock.calls.map((call: unknown[]) => call[1])).toEqual([12, 13]);
+  });
+
   it('schedules nothing once the lesson has moved on', async () => {
     const controller = new AbortController();
     const demo = playPhrase(PHRASE, { signal: controller.signal });

@@ -292,7 +292,9 @@ the keyboard as it sounds, in the hand that plays it, as a take's do on Play,
 and on a light-up keyboard with it (`screenCues.ts`). The heads light on the
 staff too when the demo plays the very phrase drawn there. A key struck twice
 running goes dark for a moment between (`RESTRIKE_GAP_MS`), or two notes would
-read as one. An ear quiz's Hear it goes the same way but lights nothing: the
+read as one. The lights wait out the delay the audio output
+reports, so through Bluetooth headphones they come with the sound and not before
+it. An ear quiz's Hear it goes the same way but lights nothing: the
 lit keys would be the answer. A demo belongs to its step, so leaving calls off
 the notes still to come.
 
