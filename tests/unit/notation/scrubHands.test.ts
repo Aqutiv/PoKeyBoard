@@ -18,6 +18,7 @@ vi.mock('@/audio/AudioEngine', () => ({
   audioEngine: {
     scheduleNote: vi.fn(),
     currentTime: 0,
+    getOutputLatencyMs: () => 0,
     activeInstrument: { packVersion: 'test-pack' },
     bank: { isCalibrated: vi.fn(() => true) },
   },

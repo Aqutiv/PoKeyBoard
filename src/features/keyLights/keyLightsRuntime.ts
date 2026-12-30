@@ -2,7 +2,7 @@ import { subscribeFrame } from '@/app/frameClock';
 import { audioEngine } from '@/audio/AudioEngine';
 import type { Hand } from '@/domain/hands';
 import { getScreenCues, subscribeScreenCues } from '@/features/keyboard/screenCues';
-import { practiceHandFor } from '@/features/transport/modes';
+import { practiceHandFor, practiceStyleOf } from '@/features/transport/modes';
 import { transportController } from '@/features/transport/transportController';
 import { useSettingsStore } from '@/state/useSettingsStore';
 import { useTakeStore } from '@/state/useTakeStore';
@@ -23,9 +23,13 @@ function practiceScene(): KeyLightExtras {
   const screen = getScreenCues();
   const notes = useTakeStore.getState().take.notes;
   const state = transportController.getState();
-  const playheadMs = transportController.getPlayheadMs();
   const held = transportController.getTrainingTargets();
-  const hand = practiceHandFor(useSettingsStore.getState().playbackMode);
+  const mode = useSettingsStore.getState().playbackMode;
+  const hand = practiceHandFor(mode);
+  const playheadMs = transportController.getPlayheadMs();
+  // Music that waits asks for a key the moment it stops for it, whatever is
+  // still to be heard. Music that does not is played along with as it is heard.
+  const heard = practiceStyleOf(mode) === 'playAlong' ? transportController.getHeard() : null;
 
   const targets = new Map<number, Hand | null>();
   // A demo's keys light in much the same gold as a lesson's marks, so for as
@@ -45,12 +49,12 @@ function practiceScene(): KeyLightExtras {
   // recording's count-in is `countIn`, and asks nothing of a practised hand.
   const practising = hand !== null && (state === 'playing' || held.size > 0);
   const coming = practising
-    ? comingNotes(notes, playheadMs, hand, {
+    ? comingNotes(notes, heard?.playheadMs ?? playheadMs, hand, {
         speed: transportController.getSpeed(),
         loop: transportController.getLoop(),
         atHold: held.size > 0,
         // Counting in, the playhead waits at the run's start until the count ends.
-        waitMs: transportController.countInRemainingMs(),
+        waitMs: heard?.countInRemainingMs ?? 0,
       })
     : NOT_COMING;
   return { targets, wrong: screen.wrong, coming, faint, played: screen.played ?? NO_KEYS };
@@ -73,9 +77,9 @@ export const keyLightsController = new KeyLightsController({
   },
   followsVelocity: () => useSettingsStore.getState().velocityShading,
   subscribeSettings: (listener) => useSettingsStore.subscribe(listener),
-  transportState: () => transportController.getState(),
-  playheadMs: () => transportController.getPlayheadMs(),
-  notes: () => useTakeStore.getState().take.notes,
+  heard: () => transportController.getHeard(),
+  notes: () => transportController.heardNotes(useTakeStore.getState().take.notes),
+  asked: () => transportController.getTrainingTargets(),
   subscribeTransport: (listener) => transportController.subscribeState(listener),
   subscribeInput: (listener) => audioEngine.subscribeInput(listener),
   subscribeFrames: (listener) => subscribeFrame(() => listener()),

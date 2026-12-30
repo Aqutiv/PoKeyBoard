@@ -34,7 +34,6 @@ import {
 } from './scoreRenderer';
 import { scrubController } from './scrubController';
 import { notesMissingFrom, useCoalesced } from './useCoalesced';
-import type { TransportState } from '@/features/transport/transportMachine';
 import './notation.css';
 
 /**
@@ -152,7 +151,6 @@ export function MusicScore() {
   // Everything the rAF loop reads lives in refs, written from effects only.
   const sizeRef = useRef({ width: 0, height: 0, dpr: 1 });
   const layoutBoxRef = useRef<LayoutBox>({ layout, geometry, version: 0 });
-  const stateRef = useRef<TransportState>(state);
   const tempoRef = useRef<TempoSettings>(tempo);
   const keyRef = useRef(keySignature);
   const zoomRef = useRef(zoom);
@@ -201,10 +199,6 @@ export function MusicScore() {
     baseRef.current = basePxPerMs;
     wakeRef.current();
   }, [layout, geometry, basePxPerMs]);
-  useEffect(() => {
-    stateRef.current = state;
-    wakeRef.current();
-  }, [state]);
   useEffect(() => {
     unlaidRef.current = unlaidNotes;
     wakeRef.current();
@@ -318,8 +312,9 @@ export function MusicScore() {
         inertiaRef.current = null;
       }
 
-      const currentState = stateRef.current;
-      const playheadMs = transportController.getPlayheadMs();
+      // The playhead stands where the sound is, and moves until the last of it
+      // is out: with a slow output, a moment behind the transport.
+      const { state: currentState, playheadMs } = transportController.getHeard();
       const now = performance.now();
       ghostsRef.current = ghostsRef.current.filter((g) => now - g.bornAt < GHOST_LIFE_MS);
       const ghosts = ghostsRef.current;
@@ -457,11 +452,12 @@ export function MusicScore() {
    * new zoom by the caller, once the gesture is over.
    */
   const showZoom = useCallback((next: number, anchorMs?: number, x?: number) => {
-    const moving = stateRef.current === 'playing' || stateRef.current === 'recording';
+    const heard = transportController.getHeard();
+    const moving = heard.state === 'playing' || heard.state === 'recording';
     if (anchorMs !== undefined && x !== undefined && !moving) {
       const musicLeft = gutterWidthFor(keyRef.current) + SCORE_LEAD_IN;
       scrollMsRef.current = Math.max(0, anchorMs - (x - musicLeft) / (baseRef.current * next));
-      heldScrollAtRef.current = transportController.getPlayheadMs();
+      heldScrollAtRef.current = heard.playheadMs;
     }
     zoomRef.current = next;
     wakeRef.current();

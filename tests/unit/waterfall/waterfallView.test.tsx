@@ -606,6 +606,34 @@ describe('WaterfallView', () => {
       expect(lastPainted().scene.restartYs).toEqual([200, 100]);
     });
 
+    it('falls by what is heard, and on until the last of a run has been', () => {
+      const heard = {
+        ...transportController.getHeard(),
+        state: 'playing' as TransportState,
+        playheadMs: 800,
+        approachMs: 800,
+      };
+      const getHeard = vi.spyOn(transportController, 'getHeard').mockImplementation(() => heard);
+      show();
+      become('playing');
+      vi.spyOn(transportController, 'getPlayheadMs').mockReturnValue(1000);
+      frame();
+      const e4 = () => lastPainted().scene.bars.find((bar) => bar.note.midi === 64)?.bottom;
+      // E4, at 1000, has been played, and is heard in 200 ms: 20 px above its key.
+      expect(e4()).toBe(280);
+      // The transport stops there; the notes fall on, to where it stopped.
+      become('paused');
+      expect(frameSubscriberCount()).toBe(1);
+      heard.approachMs = 900;
+      frame();
+      expect(e4()).toBe(290);
+      getHeard.mockRestore();
+      become('paused');
+      expect(frameSubscriberCount()).toBe(0);
+      frame();
+      expect(e4()).toBe(300);
+    });
+
     describe('at a Training hold', () => {
       beforeEach(() => {
         // Parked on E4, which the hold waits for, in a pass that began at 0.

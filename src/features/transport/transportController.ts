@@ -43,6 +43,7 @@ import {
   trainingHandFor,
   type RecordMode,
 } from './modes';
+import { HeardRuns, passStartIn, playheadIn, type HeardTransport } from './heardRuns';
 import type { PracticeEvent, PracticeRun, RunEndReason, RunEvent } from './practiceEvents';
 import { applySustainToNotes, effectivePlaybackDurationMs } from './sustainPedal';
 import { playableLoop, playFromMs } from './practiceLoop';
@@ -216,6 +217,15 @@ export class TransportController {
   private queuedNotes: Array<{ pass: number; index: number; audioTime: number }> = [];
   /** A fresh Keep-time run counting the player in, while it does; see `isCountingIn`. */
   private preRoll: PreRoll | null = null;
+
+  // What is heard, once the sound has come out; see `getHeard`
+  private readonly heardRuns = new HeardRuns();
+  /** The audio time last said to be heard, which never runs backward. */
+  private lastHeardAudioTime = Number.NEGATIVE_INFINITY;
+  /** Waits for the last of a run that has stopped to be heard. */
+  private lastHeardTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The notes `heardNotes` was last asked about, and its answer. */
+  private backingHeard: { of: readonly NoteEvent[]; backing: readonly NoteEvent[] } | null = null;
 
   // Training playback
   private trainingGate: TrainingGate | null = null;
@@ -414,7 +424,11 @@ export class TransportController {
 
   // -------------------------------------------------------- playhead --
 
-  /** Current playhead in take-ms. Live from the audio clock while moving. */
+  /**
+   * Current playhead in take-ms. Live from the audio clock while moving: where
+   * the sound being *made* is. What shows the player the music wants where the
+   * sound they *hear* is, which is `getHeard`.
+   */
   getPlayheadMs(): number {
     if (this.state === 'playing' || this.state === 'recording') {
       // A count-in holds the playhead where the run starts, while the clock
@@ -427,6 +441,126 @@ export class TransportController {
     return this.pausedPlayheadMs;
   }
 
+  // ----------------------------------------------------------- heard --
+
+  /**
+   * The audio time of what is coming out of the speakers or headphones now:
+   * the audio clock, less the delay the output reports. That estimate wavers
+   * for a moment as an output starts and jumps when another takes over, so
+   * where it would step back, it waits instead.
+   */
+  heardAudioTime(): number {
+    const now = audioEngine.currentTime;
+    const delayS = Math.max(0, audioEngine.getOutputLatencyMs()) / 1000;
+    // Later than now, it was read from a context since replaced.
+    const last = this.lastHeardAudioTime <= now ? this.lastHeardAudioTime : -Infinity;
+    this.lastHeardAudioTime = Math.max(now - delayS, last);
+    return this.lastHeardAudioTime;
+  }
+
+  /** What the player hears now, for whatever shows it to them; see `HeardTransport`. */
+  getHeard(): HeardTransport {
+    const heardAt = this.heardAudioTime();
+    const stretch = heardAt < audioEngine.currentTime ? this.heardRuns.at(heardAt) : null;
+    if (!stretch) return this.heardAtOnce();
+    const { line, fromAudioTime, untilAudioTime, countedIn } = stretch;
+    // Only playback is heard out; what else ends a run moves the playhead away.
+    const state = Number.isFinite(untilAudioTime) ? 'playing' : this.state;
+    const begun = heardAt >= fromAudioTime;
+    const countingIn = countedIn && !begun;
+    const playheadMs = playheadIn(stretch, heardAt);
+    return {
+      state,
+      playheadMs,
+      approachMs: countingIn ? line.takeMsForAudioTime(heardAt) : playheadMs,
+      // A Keep-time count-in shows the chord it leads to, as it always has.
+      waiting: !begun && !(countedIn && state === 'playing'),
+      countingIn,
+      countInRemainingMs: countingIn ? (fromAudioTime - heardAt) * 1000 : 0,
+      rate: line.rate,
+      loop: line.loop,
+      passStartMs: passStartIn(stretch, heardAt),
+    };
+  }
+
+  /** The transport as it stands: with no delay to speak of, or nothing on its way out. */
+  private heardAtOnce(): HeardTransport {
+    const state = this.getState();
+    const countingIn = state === 'countIn' || this.isCountingIn();
+    const playheadMs = this.getPlayheadMs();
+    return {
+      state,
+      playheadMs,
+      approachMs: countingIn ? this.clock.currentTakeMs() : playheadMs,
+      waiting: false,
+      countingIn,
+      countInRemainingMs: this.countInRemainingMs(),
+      rate: this.clock.rate,
+      loop: this.clock.loop,
+      passStartMs: this.getPassStartMs(),
+    };
+  }
+
+  /**
+   * `notes`, the take's, less what the pass being recorded has just added.
+   * The player's own notes show as they are played; heard a moment later, as
+   * the rest of the take is, each would light its key again once let go.
+   */
+  heardNotes(notes: readonly NoteEvent[]): readonly NoteEvent[] {
+    if (this.state !== 'recording' || this.passNoteIds.length === 0) return notes;
+    if (this.heardAudioTime() >= audioEngine.currentTime) return notes;
+    if (this.backingHeard?.of !== notes) {
+      const ids = new Set(this.passNoteIds);
+      this.backingHeard = { of: notes, backing: notes.filter((note) => !ids.has(note.id)) };
+    }
+    return this.backingHeard.backing;
+  }
+
+  /** The clock has been started on a run from `runFromMs`, whose music begins at `fromAudioTime`. */
+  private beginHeardRun(runFromMs: number, fromAudioTime: number, countedIn: boolean): void {
+    this.cancelLastHeard();
+    this.heardRuns.begin({
+      line: this.clock.line,
+      fromAudioTime,
+      runFromMs,
+      passesBefore: 0,
+      countedIn,
+    });
+  }
+
+  /**
+   * The run playing stops at `audioTime`, on the audio clock. Its last sound
+   * is still on its way out, and `getHeard` follows it there; then everyone is
+   * told again, for the keys to go up and the frames to stop.
+   */
+  private endHeardRun(audioTime: number): void {
+    this.heardRuns.end(audioTime);
+    this.cancelLastHeard();
+    const end = this.heardRuns.endAudioTime;
+    const leftMs = end === null ? 0 : (end - this.heardAudioTime()) * 1000;
+    if (leftMs <= 0) {
+      this.heardRuns.clear();
+      return;
+    }
+    // A timer, for an audio clock that has stopped: a page put away suspends it.
+    this.lastHeardTimer = setTimeout(() => {
+      this.lastHeardTimer = null;
+      this.heardRuns.clear();
+      for (const listener of this.stateListeners) listener();
+    }, leftMs);
+  }
+
+  /** The playhead is moving elsewhere, so nothing still on its way out is to be shown. */
+  private dropHeard(): void {
+    this.cancelLastHeard();
+    this.heardRuns.clear();
+  }
+
+  private cancelLastHeard(): void {
+    if (this.lastHeardTimer !== null) clearTimeout(this.lastHeardTimer);
+    this.lastHeardTimer = null;
+  }
+
   // ------------------------------------------------------- scrubbing --
 
   /** Enter scrubbing from idle/paused. The scrub controller drives times. */
@@ -435,6 +569,7 @@ export class TransportController {
     this.scrubReturnState = this.state === 'paused' ? 'paused' : 'idle';
     this.endPracticeRun('seek');
     this.clearTrainingGate();
+    this.dropHeard();
     this.scrubTimeMs = this.pausedPlayheadMs;
     return this.send('SCRUB_START');
   }
@@ -458,6 +593,7 @@ export class TransportController {
     if (this.state === 'playing' || this.state === 'recording' || this.state === 'countIn') return;
     this.endPracticeRun('seek');
     this.clearTrainingGate();
+    this.dropHeard();
     const duration = this.takeDurationMs();
     this.pausedPlayheadMs = clamp(Math.round(takeMs), 0, duration);
     this.clock.seek(this.pausedPlayheadMs);
@@ -510,11 +646,13 @@ export class TransportController {
   }
 
   /**
-   * The take's own beat grid, tied to the running transport clock: clicks land
-   * where the notation draws its beats, tempo changes and all.
+   * The take's own beat grid, tied to the transport clock as it runs now:
+   * clicks land where the notation draws its beats, tempo changes and all. A
+   * clock that changes speed needs a new one, and leaves this one as it was,
+   * for the beats still to be heard on it.
    */
   private takeGrid(): ClickGrid {
-    return gridForTake(useTakeStore.getState().take.tempo, this.clock);
+    return gridForTake(useTakeStore.getState().take.tempo, this.clock.line);
   }
 
   /**
@@ -638,6 +776,7 @@ export class TransportController {
     // Recording always runs at the take's own speed, straight through.
     this.playLoop = null;
     this.clock.start(startPlayheadMs, this.recordAnchorAudioTime);
+    this.beginHeardRun(startPlayheadMs, this.recordAnchorAudioTime, countMs > 0);
 
     if (countMs > 0 || this.metronomeOn) {
       // Count-in clicks are steady and end exactly on the record anchor; the
@@ -811,6 +950,7 @@ export class TransportController {
         : 0;
     const anchorAudioTime = startAudioTime + countInMs / 1000;
     this.clock.start(fromMs, anchorAudioTime, { rate, loop });
+    this.beginHeardRun(fromMs, anchorAudioTime, countInMs > 0);
     if (countInMs > 0) {
       this.beginPreRoll(take.tempo, fromMs, rate, startAudioTime, anchorAudioTime);
     } else if (this.metronomeOn) {
@@ -991,7 +1131,11 @@ export class TransportController {
     if (this.state === 'playing' && !loop) {
       const durationMs = this.playDurationMs;
       if (this.playCursor >= this.playNotes.length && this.clock.currentTakeMs() >= durationMs) {
-        this.pauseInternal(durationMs, { ringOut: true, reason: 'end' });
+        this.pauseInternal(durationMs, {
+          ringOut: true,
+          reason: 'end',
+          atAudioTime: this.clock.audioTimeForTakeMs(durationMs),
+        });
       }
     }
   }
@@ -1156,7 +1300,7 @@ export class TransportController {
     // so nothing that switches on one has to learn about training. It lets
     // what is sounding ring rather than cutting it: the keys the player holds
     // are theirs, and the take's own notes end where they were written to.
-    this.pauseInternal(gate.atMs, { ringOut: true });
+    this.pauseInternal(gate.atMs, { ringOut: true, atAudioTime: dueAudioTime });
     this.tellPractice({ type: 'hold', atMs: gate.atMs, midis: [...gate.midis], dueAudioTime });
     for (const listener of this.stateListeners) listener();
   }
@@ -1481,6 +1625,7 @@ export class TransportController {
     this.clock.retime(run);
     this.schedulePass = Math.max(0, this.schedulePass - playheadPass);
     this.loopPassesBefore += playheadPass;
+    this.heardRuns.retime(this.clock.line, now, this.loopPassesBefore);
     // The notes left to the player keep their passes, counted from here now.
     // Any in a pass behind the playhead are behind it for good.
     if (playheadPass > 0) {
@@ -1522,10 +1667,17 @@ export class TransportController {
    * come is already scheduled.
    *
    * Any other pause ends the practice run under way, for `reason`.
+   *
+   * `atAudioTime` is when the music reached `atMs`, where that is a moment
+   * before the tick that noticed.
    */
   private pauseInternal(
     atMs: number,
-    { ringOut = false, reason = 'pause' }: { ringOut?: boolean; reason?: RunEndReason } = {},
+    {
+      ringOut = false,
+      reason = 'pause',
+      atAudioTime = audioEngine.currentTime,
+    }: { ringOut?: boolean; reason?: RunEndReason; atAudioTime?: number } = {},
   ): void {
     // A training wait is a pause that keeps its gate, and its run; every other
     // pause drops both, so resuming by hand never lands back on the same hold.
@@ -1538,6 +1690,7 @@ export class TransportController {
     this.metronome.stop();
     if (!ringOut) audioEngine.allNotesOff();
     this.clock.pause();
+    this.endHeardRun(atAudioTime);
     const duration = this.takeDurationMs();
     this.pausedPlayheadMs = clamp(atMs, 0, duration);
     useTakeStore.getState().setPlayheadMs(this.pausedPlayheadMs);
@@ -1556,6 +1709,7 @@ export class TransportController {
         this.metronome.stop();
         audioEngine.allNotesOff();
         this.clock.pause();
+        this.dropHeard();
         this.pausedPlayheadMs = clamp(this.recordStartMs, 0, this.takeDurationMs());
         this.clock.seek(this.pausedPlayheadMs);
         useTakeStore.getState().setPlayheadMs(this.pausedPlayheadMs);
@@ -1596,6 +1750,7 @@ export class TransportController {
     // Stop backing-playback voices (and any still-ringing live notes).
     audioEngine.allNotesOff();
     this.clock.pause();
+    this.dropHeard();
     this.pausedPlayheadMs = endMs;
     useTakeStore.getState().setPlayheadMs(endMs);
     for (const callback of this.onRecordingFinalized) callback();
@@ -1617,6 +1772,7 @@ export class TransportController {
     this.metronome.stop();
     audioEngine.allNotesOff();
     this.clock.pause();
+    this.dropHeard();
   }
 
   /** Called by the lifecycle layer when the page hides mid-activity. */
@@ -1692,6 +1848,7 @@ export class TransportController {
 
   /** Restore a playhead position (e.g. when a take is loaded). */
   restorePlayhead(takeMs: number): void {
+    this.dropHeard();
     this.pausedPlayheadMs = clamp(Math.round(takeMs), 0, this.takeDurationMs());
     this.clock.seek(this.pausedPlayheadMs);
     for (const listener of this.stateListeners) listener();
@@ -1700,6 +1857,7 @@ export class TransportController {
   /** Clamp both controller and stored playheads after destructive edits. */
   clampPlayheadToTake(): void {
     const duration = this.takeDurationMs();
+    this.dropHeard();
     this.pausedPlayheadMs = clamp(this.pausedPlayheadMs, 0, duration);
     this.clock.seek(this.pausedPlayheadMs);
     useTakeStore.getState().setPlayheadMs(this.pausedPlayheadMs);

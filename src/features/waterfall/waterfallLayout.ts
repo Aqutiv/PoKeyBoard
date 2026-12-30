@@ -122,8 +122,13 @@ export interface WaterfallScene {
 export interface WaterfallCues {
   /** Where the take's bars start between two moments; see `barStartsBetween`. */
   readonly barsBetween?: (fromMs: number, toMs: number) => readonly number[];
-  /** The keys a Training hold is waiting for, with the playhead parked on their notes. */
+  /** The keys a Training hold is waiting for. */
   readonly awaited?: ReadonlySet<number>;
+  /**
+   * Where in the take it holds, on their notes. The view can still be on its
+   * way there, showing the last of the music before it as that is heard.
+   */
+  readonly holdMs?: number;
 }
 
 export const EMPTY_SCENE: WaterfallScene = {
@@ -199,8 +204,8 @@ function keysByMidi(keys: KeyboardLayout): Map<number, KeyLayout> {
  *
  * `cues` adds the bar lines, folded round a loop as the notes are, where a
  * restart line does not already stand; and marks the notes a Training hold is
- * waiting for, the chord at the keys (`CHORD_WINDOW_MS`) on the keys it asks
- * for.
+ * waiting for, the chord where it holds (`CHORD_WINDOW_MS`) on the keys it
+ * asks for.
  */
 export function layoutWaterfall(
   notes: readonly NoteEvent[],
@@ -226,7 +231,7 @@ export function layoutWaterfall(
   const markers: WaterfallMarker[] = [];
   const restartYs: number[] = [];
   const barYs: number[] = [];
-  const { barsBetween, awaited } = cues;
+  const { barsBetween, awaited, holdMs = nowMs } = cues;
 
   /**
    * Lay out the stretch of `note` from `fromMs` to `toMs` on `pass`, if any of
@@ -259,8 +264,8 @@ export function layoutWaterfall(
       pass === 0 &&
       awaited !== undefined &&
       awaited.has(note.midi) &&
-      note.startMs >= nowMs &&
-      note.startMs - nowMs <= CHORD_WINDOW_MS;
+      note.startMs >= holdMs &&
+      note.startMs - holdMs <= CHORD_WINDOW_MS;
     const stretch = {
       note,
       hand,

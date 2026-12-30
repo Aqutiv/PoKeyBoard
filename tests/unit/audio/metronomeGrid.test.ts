@@ -226,6 +226,33 @@ describe('MetronomeEngine', () => {
     engine.stop();
   });
 
+  it('remembers the beats of a grid swapped or stopped, whose last clicks are still to be heard', () => {
+    const { context } = stubContext(0);
+    const engine = new MetronomeEngine();
+    engine.attach(context as unknown as AudioContext);
+    engine.start(constantClickGrid(0, 500, 4));
+    context.currentTime = 1.1; // on the third beat
+    engine.setGrid(constantClickGrid(1, 1000, 4));
+    // Looked at a quarter of a second late, as a slow output is heard…
+    expect(engine.beatInBarAt(0.85)).toBe(1);
+    // …the next thing to change is the old grid's beat, then the swap itself.
+    expect(engine.nextBeatAfter(0.85)).toBeCloseTo(1, 9);
+    expect(engine.beatInBarAt(1.05)).toBe(2);
+    expect(engine.nextBeatAfter(1.05)).toBeCloseTo(1.1, 9);
+    expect(engine.beatInBarAt(1.1)).toBe(0);
+
+    context.currentTime = 2.2;
+    engine.stop();
+    expect(engine.beatInBarAt(2.1)).toBe(1);
+    expect(engine.beatInBarAt(2.2)).toBe(-1); // at once, where nothing is kept back
+    context.currentTime = 3;
+    engine.start(constantClickGrid(3.05, 500, 4));
+    // In the silence between, the dots have only the start to wait for.
+    expect(engine.beatInBarAt(2.9)).toBe(-1);
+    expect(engine.nextBeatAfter(2.9)).toBe(3);
+    engine.stop();
+  });
+
   it('lights the beat each click stands for, round a loop that is not whole bars', () => {
     const { context } = stubContext(0);
     const engine = new MetronomeEngine();

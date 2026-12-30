@@ -14,17 +14,24 @@ import { I18nContext } from '@/i18n/i18nContext';
 import { SETTINGS_DEFAULTS, useSettingsStore } from '@/state/useSettingsStore';
 import { useTakeStore } from '@/state/useTakeStore';
 
-/** The transport as the key bed reads it: a state, a playhead, and who to tell. */
+/** The transport as the key bed reads it: what is heard of it, and who to tell. */
 const transport = vi.hoisted(() => ({
   state: 'idle' as TransportState,
   playheadMs: 0,
+  waiting: false,
+  asked: new Set<number>(),
   listeners: new Set<() => void>(),
 }));
 
 vi.mock('@/features/transport/transportController', () => ({
   transportController: {
-    getState: () => transport.state,
-    getPlayheadMs: () => transport.playheadMs,
+    getHeard: () => ({
+      state: transport.state,
+      playheadMs: transport.playheadMs,
+      waiting: transport.waiting,
+    }),
+    heardNotes: (notes: readonly NoteEvent[]) => notes,
+    getTrainingTargets: () => transport.asked,
     subscribeState: (listener: () => void) => {
       transport.listeners.add(listener);
       return () => transport.listeners.delete(listener);
@@ -87,6 +94,8 @@ function key(note: string): HTMLElement {
 beforeEach(() => {
   transport.state = 'idle';
   transport.playheadMs = 0;
+  transport.waiting = false;
+  transport.asked = new Set();
   held = new Map();
   heldKeys = new Set();
   useSettingsStore.setState({ ...SETTINGS_DEFAULTS });
@@ -171,6 +180,31 @@ describe('the keys the take plays, to a screen reader', () => {
     expect(key('C4')).toHaveAttribute('aria-pressed', 'false');
     // The stop lets go of the take's keys only: one the player holds stays down.
     expect(key('E4')).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
+describe('the keys the take plays, as they are heard', () => {
+  it('lights none until the first of a run is heard', () => {
+    setTransport('playing', 0);
+    transport.waiting = true;
+    renderKeyboard();
+    runFrame();
+    expect(key('C4')).not.toHaveAttribute('data-playback');
+    transport.waiting = false;
+    runFrame();
+    expect(key('C4')).toHaveAttribute('data-playback', 'right');
+  });
+
+  it('leaves a key a hold asks for to the asking, though its last note still sounds', () => {
+    // The transport holds, and the music before it is still being heard.
+    setTransport('playing', 600);
+    renderKeyboard();
+    runFrame();
+    expect(key('C4')).toHaveAttribute('data-playback', 'right');
+    transport.asked = new Set([60]);
+    runFrame();
+    expect(key('C4')).not.toHaveAttribute('data-playback');
+    expect(key('E4')).toHaveAttribute('data-playback', 'right');
   });
 });
 

@@ -1,12 +1,7 @@
 import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import {
-  useCountingIn,
-  useMetronomeOn,
-  usePlayhead,
-  useTransportState,
-} from '@/app/hooks/useTransport';
-import { audioEngine } from '@/audio/AudioEngine';
+import { useHeard, useMetronomeOn, usePlayhead, useTransportState } from '@/app/hooks/useTransport';
 import { useMessages } from '@/i18n/i18nContext';
+import type { HeardTransport } from '@/features/transport/heardRuns';
 import { transportController } from '@/features/transport/transportController';
 import { useSettingsStore } from '@/state/useSettingsStore';
 import { useTakeStore } from '@/state/useTakeStore';
@@ -21,8 +16,11 @@ const MAX_BPM = MAX_TEMPO_BPM;
 /** The longest the beat dots go without a look, should the click's grid change. */
 const BEAT_RECHECK_MS = 250;
 
+const isCountingIn = (heard: HeardTransport) => heard.countingIn;
+
 /**
- * The current beat while clicks are audible; -1 when silent. Looked at as each
+ * The current beat while clicks are audible; -1 when silent. A dot lights as
+ * its click is heard, which an output can hold back; it is looked at as each
  * beat comes due, rather than every frame: a practice click left running on a
  * stopped transport would otherwise keep the page awake sixty times a second
  * to light a dot twice a second. React renders only when the beat changes.
@@ -34,9 +32,9 @@ function useActiveBeat(running: boolean): number {
       let timer = 0;
       const look = () => {
         onStoreChange();
-        const now = audioEngine.currentTime;
-        const next = transportController.metronome.nextBeatAfter(now);
-        const dueMs = next === null ? BEAT_RECHECK_MS : (next - now) * 1000 + 1;
+        const heardAt = transportController.heardAudioTime();
+        const next = transportController.metronome.nextBeatAfter(heardAt);
+        const dueMs = next === null ? BEAT_RECHECK_MS : (next - heardAt) * 1000 + 1;
         timer = window.setTimeout(look, Math.max(1, Math.min(BEAT_RECHECK_MS, dueMs)));
       };
       look();
@@ -50,7 +48,7 @@ function useActiveBeat(running: boolean): number {
   );
   return useSyncExternalStore(subscribeBeat, () => {
     if (!running) return -1;
-    return transportController.metronome.beatInBarAt(audioEngine.currentTime);
+    return transportController.metronome.beatInBarAt(transportController.heardAudioTime());
   });
 }
 
@@ -68,7 +66,7 @@ export function MetronomeControls({ compact = false }: MetronomeControlsProps) {
   const m = useMessages();
   const metronomeOn = useMetronomeOn();
   const state = useTransportState();
-  const runCountingIn = useCountingIn();
+  const countingIn = useHeard(isCountingIn);
   const tempo = useTakeStore((s) => s.take.tempo);
   const setTempo = useTakeStore((s) => s.setTempo);
   const hasNotes = useTakeStore((s) => s.take.notes.length > 0);
@@ -88,20 +86,15 @@ export function MetronomeControls({ compact = false }: MetronomeControlsProps) {
   const stopped = state === 'idle' || state === 'paused';
   // Stopped, the playhead moves only when sought; moving, all the field shows
   // is the tempo it is in, which changes far less often than ten times a second.
-  const playheadMs = usePlayhead(useCallback((ms: number) => (stopped ? ms : 0), [stopped]));
+  const playheadMs = usePlayhead((ms) => (stopped ? ms : 0));
   // Read as a count-in reads it, from where the playhead really is: held at the
   // start of a bar a new tempo opens, it can be a hair before the change, and
   // rounded to the readout's tenth, well before it. Nor from before the music
   // starts, where the clock runs for the moment every start leads in by.
-  const movingBpm = usePlayhead(
-    useCallback(
-      (_: number, exactMs: number) => {
-        if (stopped) return 0;
-        const atMs = Math.max(exactMs, transportController.getPassStartMs());
-        return Math.round(openingBpmAt(tempoMap, tempo.timeSignature, atMs));
-      },
-      [stopped, tempoMap, tempo.timeSignature],
-    ),
+  const movingBpm = useHeard(({ playheadMs: heardMs, passStartMs }) =>
+    stopped
+      ? 0
+      : Math.round(openingBpmAt(tempoMap, tempo.timeSignature, Math.max(heardMs, passStartMs))),
   );
   const barLineMs = stopped ? barLineNearMs(tempoMap, tempo.timeSignature, playheadMs) : 0;
   const positioned = stopped && hasNotes && barLineMs > 0;
@@ -123,7 +116,7 @@ export function MetronomeControls({ compact = false }: MetronomeControlsProps) {
   }
 
   // A count-in clicks with the metronome off, a recording's or a Keep-time run's.
-  const clicksAudible = metronomeOn || state === 'countIn' || runCountingIn;
+  const clicksAudible = metronomeOn || countingIn;
   const activeBeat = useActiveBeat(clicksAudible);
 
   const applyBpm = useCallback(

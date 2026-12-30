@@ -1,9 +1,8 @@
 import type { InputNoteEvent } from '@/audio/AudioEngine';
 import type { KeyCue } from '@/domain/hands';
 import type { NoteEvent } from '@/domain/takeTypes';
-import { cuesMove, NO_KEYS, takeCuesAt } from '@/features/keyboard/playbackCues';
+import { cuesMove, NO_KEYS, takeCuesAt, type CueMoment } from '@/features/keyboard/playbackCues';
 import { SoundingNotes } from '@/features/keyboard/soundingNotes';
-import type { TransportState } from '@/features/transport/transportMachine';
 import { deviceLights, EMPTY_SCENE, type KeyLightScene } from './keyLightModel';
 import { KeyLightSession } from './keyLightSession';
 import type { LightLink, LightLinksSnapshot } from './lightLinks';
@@ -27,9 +26,9 @@ export const BUTTON_REPAINT_MS = 4000;
 export const RETRY_AFTER_FAILURE_MS = 1000;
 
 /**
- * How far ahead of the playhead the take's lights are drawn, to meet the
- * sound rather than trail it. Tuned on the keyboard; the on-screen keys use
- * the playhead as it is.
+ * How far ahead of the playhead heard the take's lights are drawn, to meet
+ * the sound rather than trail it. Tuned on the keyboard; the on-screen keys
+ * use that playhead as it is.
  */
 export const LIGHT_LEAD_MS = 0;
 
@@ -54,10 +53,12 @@ export interface KeyLightsDeps {
   enabled(): boolean;
   followsVelocity(): boolean;
   subscribeSettings(listener: () => void): () => void;
-  transportState(): TransportState;
-  playheadMs(): number;
-  /** The open take's notes, sorted by start. */
+  /** Where the take is as the player hears it; see `HeardTransport`. */
+  heard(): CueMoment;
+  /** The open take's notes played back, sorted by start. */
   notes(): readonly NoteEvent[];
+  /** The keys a Training hold waits for. */
+  asked(): ReadonlySet<number>;
   subscribeTransport(listener: () => void): () => void;
   /** Every key played, from every input: the screen, the computer keyboard, MIDI… */
   subscribeInput(listener: (event: InputNoteEvent) => void): () => void;
@@ -171,14 +172,19 @@ export class KeyLightsController {
   /** What the keys show now, by note; also what a test reads. */
   scene(): KeyLightScene {
     const { deps } = this;
-    const state = deps.transportState();
+    const heard = deps.heard();
     const hidden = deps.hidden();
     // A take playing on behind a hidden page still lights the keys under the
     // player's hands; anything else waits for the page to come back.
-    const shown = !hidden || (state === 'playing' && deps.backgroundPlayback());
+    const shown = !hidden || (heard.state === 'playing' && deps.backgroundPlayback());
     const extras = deps.extras?.() ?? NO_EXTRAS;
-    const taken = cuesMove(state)
-      ? takeCuesAt(this.sounding, state, deps.notes(), deps.playheadMs() + LIGHT_LEAD_MS)
+    const taken = cuesMove(heard.state)
+      ? takeCuesAt(
+          this.sounding,
+          { ...heard, playheadMs: heard.playheadMs + LIGHT_LEAD_MS },
+          deps.notes(),
+          deps.asked(),
+        )
       : NO_KEYS;
     const held = new Map<number, number>();
     for (const keys of this.held.values()) {
@@ -248,7 +254,7 @@ export class KeyLightsController {
   /** Follows the take with the frames while it moves, and with the audio's tick behind a hidden page. */
   private onMotion(): void {
     const { deps } = this;
-    const moving = cuesMove(deps.transportState());
+    const moving = cuesMove(deps.heard().state);
     const hidden = deps.hidden();
     if (this.stopMotion && (!moving || hidden !== this.motionHidden)) {
       this.stopMotion();

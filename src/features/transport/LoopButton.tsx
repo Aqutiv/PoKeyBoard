@@ -32,7 +32,9 @@ export function LoopButton({ disabled }: { disabled: boolean }) {
       return;
     }
     const current = useTakeStore.getState().take;
-    const here = nearestBeatMs(current.tempo, transportController.getPlayheadMs());
+    // A tap marks the passage as it is heard, and seen: playing, the sound the
+    // transport is making can be half a beat further on.
+    const here = nearestBeatMs(current.tempo, transportController.getHeard().playheadMs);
     if (startMs === null) {
       setMarked({ takeId, startMs: here });
       return;

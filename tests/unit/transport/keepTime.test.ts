@@ -25,6 +25,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@/audio/AudioEngine', () => ({
   audioEngine: {
+    getOutputLatencyMs: () => 0,
     get currentTime() {
       return h.now;
     },

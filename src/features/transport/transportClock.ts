@@ -11,6 +11,53 @@ export interface ClockRun {
 }
 
 /**
+ * How a run plays the take, from one moment on: a straight line through
+ * `anchorTakeMs` at audio time `anchorAudioTime`, folded round its loop. It
+ * never changes, so what is still to be heard of a run can be read from its
+ * line once the clock itself has moved on; see `HeardRuns`.
+ */
+export class ClockLine {
+  readonly anchorAudioTime: number;
+  readonly anchorTakeMs: number;
+  /** Take milliseconds per audio millisecond. */
+  readonly rate: number;
+  readonly loop: PlaybackLoop | null;
+
+  constructor(
+    anchorTakeMs: number,
+    anchorAudioTime: number,
+    rate = 1,
+    loop: PlaybackLoop | null = null,
+  ) {
+    this.anchorTakeMs = anchorTakeMs;
+    this.anchorAudioTime = anchorAudioTime;
+    this.rate = rate;
+    this.loop = loop;
+  }
+
+  /** The audio time the line reaches `virtualMs` at; see `TransportClock`. */
+  audioTimeForVirtualMs(virtualMs: number): number {
+    return this.anchorAudioTime + (virtualMs - this.anchorTakeMs) / 1000 / this.rate;
+  }
+
+  /** The virtual time the line is at, at an audio time. */
+  virtualMsForAudioTime(audioTime: number): number {
+    return this.anchorTakeMs + (audioTime - this.anchorAudioTime) * 1000 * this.rate;
+  }
+
+  /** The take time it plays there: virtual time past the loop's end, round again. */
+  takeMsForAudioTime(audioTime: number): number {
+    const virtualMs = this.virtualMsForAudioTime(audioTime);
+    return this.loop ? foldIntoLoop(this.loop, virtualMs) : virtualMs;
+  }
+
+  /** The same line through another take time, at the same moment unless given one. */
+  through(anchorTakeMs: number, anchorAudioTime = this.anchorAudioTime): ClockLine {
+    return new ClockLine(anchorTakeMs, anchorAudioTime, this.rate, this.loop);
+  }
+}
+
+/**
  * Maps between the audio-context clock (seconds) and take time (ms). The
  * audio clock is the single timing authority; React never owns time.
  *
@@ -23,11 +70,8 @@ export interface ClockRun {
  * (notes, clicks) works in virtual time, where the future is never ambiguous.
  */
 export class TransportClock {
-  private anchorAudioTime = 0;
-  private anchorTakeMs = 0;
+  private runLine = new ClockLine(0, 0);
   private running = false;
-  private runRate = 1;
-  private runLoop: PlaybackLoop | null = null;
   private readonly now: () => number;
 
   /** `now` returns the current audio-context time in seconds. */
@@ -42,10 +86,7 @@ export class TransportClock {
    * avoid.
    */
   start(takeMs: number, atAudioTime?: number, run: ClockRun = {}): void {
-    this.anchorTakeMs = takeMs;
-    this.anchorAudioTime = atAudioTime ?? this.now();
-    this.runRate = run.rate ?? 1;
-    this.runLoop = run.loop ?? null;
+    this.runLine = new ClockLine(takeMs, atAudioTime ?? this.now(), run.rate, run.loop);
     this.running = true;
   }
 
@@ -57,44 +98,46 @@ export class TransportClock {
   retime(run: ClockRun): void {
     if (!this.running) return;
     const now = this.now();
-    this.anchorTakeMs = this.fold(this.virtualMsAt(now));
-    this.anchorAudioTime = now;
-    if (run.rate !== undefined) this.runRate = run.rate;
-    if (run.loop !== undefined) this.runLoop = run.loop;
+    const { rate, loop } = this.runLine;
+    this.runLine = new ClockLine(
+      this.runLine.takeMsForAudioTime(now),
+      now,
+      run.rate ?? rate,
+      run.loop === undefined ? loop : run.loop,
+    );
   }
 
   /** Freeze at the current position. */
   pause(): void {
     if (!this.running) return;
-    this.anchorTakeMs = this.currentTakeMs();
+    this.runLine = this.runLine.through(this.currentTakeMs());
     this.running = false;
   }
 
   /** Move the frozen position (invalid while running). */
   seek(takeMs: number): void {
-    this.anchorTakeMs = takeMs;
-    if (this.running) this.anchorAudioTime = this.now();
+    this.runLine = this.runLine.through(takeMs, this.running ? this.now() : undefined);
   }
 
   currentTakeMs(): number {
-    if (!this.running) return this.anchorTakeMs;
-    return this.fold(this.virtualMsAt(this.now()));
+    if (!this.running) return this.runLine.anchorTakeMs;
+    return this.runLine.takeMsForAudioTime(this.now());
   }
 
   /** Where the run is on its unwrapped timeline; see the class note. */
   currentVirtualMs(): number {
-    if (!this.running) return this.anchorTakeMs;
-    return this.virtualMsAt(this.now());
+    if (!this.running) return this.runLine.anchorTakeMs;
+    return this.runLine.virtualMsForAudioTime(this.now());
   }
 
   /** Audio-context time at which the run reaches `virtualMs` (while running). */
   audioTimeForVirtualMs(virtualMs: number): number {
-    return this.anchorAudioTime + (virtualMs - this.anchorTakeMs) / 1000 / this.runRate;
+    return this.runLine.audioTimeForVirtualMs(virtualMs);
   }
 
   /** The run's virtual time at an audio-context timestamp (while running). */
   virtualMsForAudioTime(audioTime: number): number {
-    return this.virtualMsAt(audioTime);
+    return this.runLine.virtualMsForAudioTime(audioTime);
   }
 
   /**
@@ -107,7 +150,7 @@ export class TransportClock {
 
   /** Take time corresponding to an audio-context timestamp (while running). */
   takeMsForAudioTime(audioTime: number): number {
-    return this.fold(this.virtualMsAt(audioTime));
+    return this.runLine.takeMsForAudioTime(audioTime);
   }
 
   get isRunning(): boolean {
@@ -115,20 +158,16 @@ export class TransportClock {
   }
 
   get rate(): number {
-    return this.runRate;
+    return this.runLine.rate;
   }
 
   get loop(): PlaybackLoop | null {
-    return this.runLoop;
+    return this.runLine.loop;
   }
 
-  private virtualMsAt(audioTime: number): number {
-    return this.anchorTakeMs + (audioTime - this.anchorAudioTime) * 1000 * this.runRate;
-  }
-
-  /** Virtual time back to take time: past the loop's end, round again. */
-  private fold(virtualMs: number): number {
-    return this.runLoop ? foldIntoLoop(this.runLoop, virtualMs) : virtualMs;
+  /** How the clock runs now, which a later `retime` or `pause` leaves as it was. */
+  get line(): ClockLine {
+    return this.runLine;
   }
 }
 

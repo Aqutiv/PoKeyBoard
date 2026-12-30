@@ -220,6 +220,12 @@ describe('MetronomeControls while the transport moves', () => {
 });
 
 describe('MetronomeControls beat dots', () => {
+  /** Which beats' dots are lit, from 0. */
+  const litDots = () =>
+    [...document.querySelectorAll('.metronome__dot')].flatMap((dot, beat) =>
+      dot.classList.contains('is-active') ? [beat] : [],
+    );
+
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
@@ -231,12 +237,40 @@ describe('MetronomeControls beat dots', () => {
     vi.spyOn(transportController.metronome, 'nextBeatAfter').mockReturnValue(null);
     renderControls();
 
-    const dots = [...document.querySelectorAll('.metronome__dot')];
-    expect(dots.map((dot) => dot.classList.contains('is-active'))).toEqual([
-      false,
-      false,
-      true,
-      false,
-    ]);
+    expect(litDots()).toEqual([2]);
+  });
+
+  it('light with the click as it is heard, not as it is made', () => {
+    fourFourTake();
+    // The click made now is the third beat's; what is heard is a second behind.
+    vi.spyOn(transportController, 'isMetronomeOn').mockReturnValue(true);
+    vi.spyOn(transportController, 'heardAudioTime').mockReturnValue(9);
+    const beatInBarAt = vi
+      .spyOn(transportController.metronome, 'beatInBarAt')
+      .mockImplementation((audioTime) => (audioTime < 9.5 ? 0 : 2));
+    const nextBeatAfter = vi
+      .spyOn(transportController.metronome, 'nextBeatAfter')
+      .mockReturnValue(null);
+    renderControls();
+    expect(litDots()).toEqual([0]);
+    expect(beatInBarAt).toHaveBeenCalledWith(9);
+    expect(nextBeatAfter).toHaveBeenCalledWith(9);
+  });
+
+  it('stay on for the last of a count-in, until it has been heard', () => {
+    fourFourTake();
+    // The recording is under way, and the count-in's last clicks still to come out.
+    const now = { ...transportController.getHeard(), state: 'recording' as const };
+    const getHeard = vi
+      .spyOn(transportController, 'getHeard')
+      .mockReturnValue({ ...now, countingIn: true });
+    vi.spyOn(transportController.metronome, 'beatInBarAt').mockReturnValue(3);
+    vi.spyOn(transportController.metronome, 'nextBeatAfter').mockReturnValue(null);
+    renderControls();
+    expect(litDots()).toEqual([3]);
+    cleanup();
+    getHeard.mockReturnValue({ ...now, countingIn: false });
+    renderControls();
+    expect(litDots()).toEqual([]);
   });
 });
