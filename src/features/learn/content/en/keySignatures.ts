@@ -28,7 +28,7 @@ export const keySignaturesEn: ChapterProse = {
     heading: 'Read it with the signature',
     body: [
       'Play the D major scale from the page. Nothing beside the notes says sharp any more — the signature does, so the F and the C are the black keys.',
-      'A white F or C here is a wrong note, and starts the scale again.',
+      'A white F or C here is a wrong note, and the scale waits for the black one.',
     ],
     prompt: 'Play the D major scale, reading the key signature.',
   },

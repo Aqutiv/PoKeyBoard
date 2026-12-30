@@ -165,8 +165,8 @@ Four step kinds (`src/features/learn/types.ts`):
   climbing one octave and asks "natural, harmonic or melodic?". What they play
   is **heard, never drawn**: on a staff it could be told apart by counting. A
   "Hear it" button plays it through the runner's own demo lock (`playDemo`),
-  shared with Listen and "Show me", because a scheduled note cannot be
-  unscheduled, and a round takes no answer until its sound has been played.
+  shared with Listen and "Show me", so presses never stack copies of a sound,
+  and a round takes no answer until its sound has been played.
   `keySignature` draws a signature and nothing else, and asks for its major
   key. Answers are ids (`QuizChoice`: a pitch class, a quality or a form) and
   the panel turns them into words — a key by its home note's pitch class, with
@@ -198,6 +198,11 @@ it (`HOLD_MS` in `useDrill.ts`). Advancing on the same render that satisfied a
 round meant the moment being celebrated never painted — the note just found
 never got to light up. The readout ticks immediately, so the confirmation is
 instant and only the question waits.
+
+A round with a **wrong key** in it is asked once more after the rest, under
+"Once more, for the ones that slipped." The right key always counts, even
+straight after a wrong one, so nobody is held up; but pressing every key until
+one works doubles the drill instead of finishing it.
 
 Both `quiz` and `drill` render inline in the chapter card, never as a dialog —
 see the `aria-modal` constraint below. Either can ask its question with a
@@ -261,11 +266,37 @@ did this performance leave over" and a worked example is not a performance.
 A written note **lights up while the user holds that key**: `ScoreRenderInput`
 takes an optional `litMidis`, and `ChapterRunner` feeds it `useLiveActiveNotes()`
 — the same hook `PianoKeyboard` lights its own keys from, so the stave and the
-keyboard under it agree by construction. It excludes scheduled playback, so a
-Listen demo lights nothing, matching the matcher. `QuizPanel` deliberately does
+keyboard under it agree by construction. It excludes scheduled playback, as the
+matcher does: a demo is never the user playing. `QuizPanel` deliberately does
 _not_ pass it: in "which note is this?" the stave is the question and the answer
 is a letter button, so lighting the played head would let the quiz be
 brute-forced on the keyboard.
+
+A **wrong key** is marked red and named ("That was E.") in every step where a
+key can be wrong. `isWrongKey` in `exerciseMatcher.ts` says which are, in one
+exhaustive switch; a step that takes any key never marks one. It names the key
+as the music there would spell it (`playedKeyLabel`), and says so when it was
+the right letter in another octave.
+
+The next key **lights as a guide** only when the player is stuck, and goes out
+once it is played, so the page stays the thing being read. `guidePatienceFor`
+in `useExercise.ts` decides when: one wrong key or 5 s without progress in a
+line to play; two wrong keys or 10 s where finding the key is the point; and
+15 s before the first press, since reading the step is not being stuck.
+Listening to a demo stops the clock. "Show me" still lights the whole step, or
+the one round it was pressed in.
+
+A **demo lights what it plays**. Listen and "Show me" go through `playDemo`,
+whose notes `useDemoLights` reads against the audio clock: each key lights on
+the keyboard as it sounds, in the hand that plays it, as a take's do on Play,
+and on a light-up keyboard with it (`screenCues.ts`). The heads light on the
+staff too when the demo plays the very phrase drawn there. A key struck twice
+running goes dark for a moment between (`RESTRIKE_GAP_MS`), or two notes would
+read as one. The lights wait out the delay the audio output
+reports, so through Bluetooth headphones they come with the sound and not before
+it. An ear quiz's Hear it goes the same way but lights nothing: the
+lit keys would be the answer. A demo belongs to its step, so leaving calls off
+the notes still to come.
 
 Note labels come from `noteLabel(midiOrPitchClass, spelling)`
 (`src/features/learn/noteLabel.ts`), which wraps the notation engine's own
@@ -315,21 +346,43 @@ candidate set, which makes it "any two keys N semitones apart" rather than one
 pinned pair — that is what B3's half- and whole-step exercises are, and it is
 also what lets a one-pointer mouse play them.
 
-`rhythm` is the only kind judged on _when_ rather than _what_, and the only one
-that needs something outside the reducer to mean anything. Its `beats` are
-offsets from a bar line rather than absolute positions, so a pattern matches at
-any bar and the user can listen for a bar or two before joining in — which is
-all that counting in ever means. `ExerciseInput` carries `atBeats`, converted
-from the audio clock by the adapter, so the reducer never sees wall time or the
-grid and stays as pure as the rest.
+**A slip never wipes a line.** Without the click the line waits: a wrong key is
+marked and named, and the place is kept. With the click the music runs on, and
+the run is scored as a whole at the end. A `sequence` has one exception, while
+only its first note is in: that same letter again moves the start, so someone
+who began too high to finish can begin again lower down.
 
-It grades in order, against the next target only, exactly as `sequence` does.
-That is what distinguishes playing the rhythm from hitting some of the beats,
-and it is the only way an extra note can be noticed at all. A press that is not
-within tolerance of the next target resets the attempt and is then re-tested as
-a possible _start_ — one rule that forgives a late note, forgives a whole bad
-bar, and stops the step being passed by mashing, since a press between targets
-is on neither the next beat nor a bar line.
+`rhythm`, and a `playAlong` with `timed`, are judged on _when_ as well as
+_what_, by one pure state machine (`timedRun.ts`). Beats are offsets from a bar
+line rather than absolute positions, so a line can come in at any bar and the
+user can listen for a bar or two before joining in — which is all that counting
+in ever means. `ExerciseInput` carries `atBeats`, converted from the audio clock
+by the adapter, which takes the output latency off first (through Bluetooth, the
+click is heard well after it is due). So the reducer never sees wall time or the
+grid and stays as pure as the rest. While a run is going the adapter also sends
+a `tick` each frame: notes go by whether or not a key is pressed.
+
+A run goes like this:
+
+- **It comes in** on the line's first note, up to half a beat from a bar line.
+  Anywhere else in the bar, the lesson says to come in on beat 1.
+- **Each note** is scored by Play's own `scorePlayAlong`, handed beats in place
+  of seconds. Within the tolerance is in time; within half a beat is early or
+  late, never wrong; past that the note is missed. Heads light gold when in time
+  and red when missed.
+- **Every press that plays nothing is a stray**, a second strike of the same key
+  included — otherwise drumming on one key would pass a rhythm that takes any.
+  It is marked as a _wrong key_ only where the line has no such note about then.
+- **It is over** once every note is judged, or a bar after the first note let go
+  by since the last press: nobody has to sit out a line they stopped playing.
+- **It passes** with four notes in five in time and no more than one stray for
+  every five notes. A one-bar rhythm therefore still needs every note, and
+  mashing fails on the strays however many beats it hits.
+- **Coming in again** needs no wait. A press on a bar line that begins the line
+  starts a new run if this one has been left (two notes gone by) or ends badly
+  there and then. Where the line has its opening note on that very beat, as Ode
+  to Joy does in bar 4, one press cannot say which was meant, so both are kept
+  (`TimedRun.again`) until a press fits only one of them.
 
 Tolerance is `DEFAULT_RHYTHM_TOLERANCE_BEATS`, a quarter of a beat either side,
 stated in beats rather than milliseconds so it means the same thing at any
@@ -343,16 +396,11 @@ lit heads read one object; a catalog check pins `visual.phrase === spec.phrase`.
 The line is walked as _moments_ (`momentsOf`), every note that starts on one
 beat, so a chord is one step however it is struck.
 
-One rule for getting it wrong in all three modes: a press that is not one of
-the due moment's remaining notes — or, timed, not where it was due — falls
-back to the latest `checkpoints` entry and is re-tested there. That is
-`sequence`'s restart and `rhythm`'s re-test-as-a-start, and it is what makes
-mashing fail. Untimed, a moment's notes accumulate in any order (Play's
+Untimed, a press that is not one of the due moment's remaining notes is wrong
+and changes nothing else. A moment's notes accumulate in any order (Play's
 Training semantics, and what lets one mouse pointer finish a two-hand moment);
 with `together` the keys down must equal the moment exactly, so "move one note"
-means the old note has to come up. Timed, the entry rule is `rhythm`'s, shared
-through `barOriginFor`, guarded on where the _note_ falls rather than the bar
-line, since a checkpoint in bar 5 legitimately measures from before the click.
+means the old note has to come up, and so does a wrong one.
 
 The stave lights a line **by position**, not by pitch: `litNoteIds` replaces
 `litMidis` for a `playAlong` step, so a tune with six Es lights the ones played
@@ -363,7 +411,7 @@ system holding the due note is scrolled into view as the attempt moves on.
 
 Patience runs on the step's best, not its latest: the idle clock resets only
 when `done` reaches a new high. Resetting on any change meant a timed line,
-where every slip sends the readout to zero, never offered Skip to the person
+where every new run counts from zero, never offered Skip to the person
 retrying it hardest.
 
 A step clicks at its own **tempo** (`tempo`, 60 unless stated) — the practice
@@ -394,13 +442,49 @@ the very piece promised.
 
 A line can ask for **the pedal changed with the harmony** (`pedal:
 'changeEach'`): once a moment's notes are in it waits (`AlongRun.pedalOwed`)
-for a fresh press of the pedal, and a key pressed meanwhile breaks the run. The
+for a fresh press of the pedal, and keys pressed meanwhile count for nothing —
+the page goes on saying to change the pedal. The
 press has to come _after_ the notes, so a pedal held straight through a change
 leaves no new press — exactly the blur being taught against. The pedal reaches
 the reducer as one pedal: `useExercise` reads `audioEngine.subscribeSustain`,
 the combined state of the on-screen button, Space and a MIDI pedal, rather than
 the per-source `sustain` input events, which would report a second source going
 down while the first already held the dampers up — no change to the ear.
+
+### Stars and the closing card
+
+Every step with something to do earns one to three stars (`stars.ts`), and a
+finished one never less than one:
+
+| Stars | Without the click                         | With the click                   | Drills and quizzes           |
+| ----- | ----------------------------------------- | -------------------------------- | ---------------------------- |
+| 3     | No wrong key, no guide light              | Every note in time, nothing else | Every round right first time |
+| 2     | Up to one note in five slipped or was lit | Nine notes in ten in time        | Four rounds in five          |
+| 1     | Finished                                  | Passed                           | Finished                     |
+
+- **A note is one fault at most**, however many wrong keys it took and whatever
+  lit it (`ExerciseState.faults`). One fault is always allowed for two stars, so
+  a slip in a three-note step costs a star and not two.
+- **"Show me" counts as a light** for every note played with it. The guide light
+  a line opens on does not: it came because the player was still reading. In a
+  step that asks for one key it does, since there the light is the answer.
+- **The best is kept**, per step id, in `LearnProgress` beside `step` and `done`.
+  Both `stars` and the chapter's `rating` are optional, so records from before
+  there were any still load, and neither ever drops. A step done once no longer
+  holds Next.
+- **A chapter's stars** are its share of all it could have earned: nine in ten is
+  three, six in ten is two. A skipped step counts as none.
+
+Finish leads to the closing card (`ChapterFinish.tsx`): the stars, up to three of
+the weakest steps to play again, and the next chapter. A finished chapter opens
+there rather than on its last page. `session.ts` remembers whether the player was
+on the card, playing one step again or going through them all, so a visit to
+another tab comes back to the same place. The hand-off to Play still leaves
+straight away.
+
+A step done runs a light up every octave, and a finished chapter plays a short
+flourish (`celebration.ts`). Both go through the channel a demo's lights do, so a
+light-up keyboard shows them too. Reduced motion leaves the ripple out.
 
 ---
 

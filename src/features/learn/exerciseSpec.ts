@@ -152,12 +152,6 @@ export type ExerciseSpec =
        */
       together?: Togetherness;
       /**
-       * Moment indices a wrong note falls back to. `[0]` by default — the
-       * `sequence` rule. A timed checkpoint must sit on a bar line, since
-       * coming back in means coming in on a downbeat.
-       */
-      checkpoints?: readonly number[];
-      /**
        * Each moment also asks for a fresh press of the sustain pedal once its
        * notes are down — changing the pedal with the harmony. The press has to
        * come *after* the notes: a pedal held straight through a change leaves

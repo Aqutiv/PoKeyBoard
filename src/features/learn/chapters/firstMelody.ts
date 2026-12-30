@@ -139,8 +139,8 @@ export const FIRST_MELODY: LearnChapter = {
       anchorMidi: MIDDLE_C,
       visual: staff(WHOLE),
       listen: WHOLE,
-      // No checkpoint at the second phrase: each phrase has had its own step,
-      // and the join between them is exactly what this one is asking for.
+      // Each phrase has had its own step; the join between them is what this one
+      // is asking for.
       spec: timed(WHOLE),
     },
     {

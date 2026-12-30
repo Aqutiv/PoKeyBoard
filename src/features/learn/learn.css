@@ -364,6 +364,35 @@
   color: var(--accent-strong);
 }
 
+.learn-exercise__progress.is-done,
+.learn-quiz__status.is-done {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.learn-exercise__result {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.learn-exercise__progress:empty,
+.learn-exercise__result:empty {
+  display: none;
+}
+
+.learn-exercise__wrong {
+  margin: 6px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--record);
+}
+
+.learn-exercise__wrong:empty {
+  display: none;
+}
+
 .learn-exercise__shift {
   margin: 6px 0 0;
   font-size: 13px;
@@ -387,6 +416,137 @@
 
 .learn-exercise__actions:not(:empty) {
   margin-top: 10px;
+}
+
+/* -------------------------------- */
+/* Stars                             */
+/* -------------------------------- */
+
+.star-row {
+  display: inline-flex;
+  gap: 2px;
+  vertical-align: -2px;
+}
+
+.star-row__star {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--text-faint);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.star-row__star.is-won {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+
+.star-row.is-large {
+  gap: 6px;
+}
+
+.star-row.is-large .star-row__star {
+  width: 30px;
+  height: 30px;
+}
+
+/* The stars just won land one after another. */
+.star-row.is-large .is-won {
+  animation: star-won 260ms ease-out backwards;
+}
+
+.star-row.is-large .is-won:nth-child(2) {
+  animation-delay: 110ms;
+}
+
+.star-row.is-large .is-won:nth-child(3) {
+  animation-delay: 220ms;
+}
+
+@keyframes star-won {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  70% {
+    transform: scale(1.18);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .star-row.is-large .is-won {
+    animation: none;
+  }
+}
+
+.learn-runner__step .star-row,
+.learn-item__meta .star-row {
+  margin-left: 8px;
+}
+
+.learn-done,
+.learn-exercise__result {
+  /* Scrolled into view, they keep clear of the card's edge. */
+  scroll-margin-block: 12px;
+}
+
+.learn-done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+/* -------------------------------- */
+/* Closing card                      */
+/* -------------------------------- */
+
+.learn-finish {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding-block: 8px;
+  text-align: center;
+}
+
+.learn-finish__heading {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.learn-finish__hint {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--text-dim);
+}
+
+.learn-finish__steps {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 420px);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.learn-finish__step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  font-size: 14px;
+  text-align: left;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-m);
 }
 
 /* -------------------------------- */

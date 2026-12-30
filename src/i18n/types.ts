@@ -487,6 +487,30 @@ export interface Messages {
     stepOf: (p: { step: number; steps: number }) => string;
     progress: (p: { done: number; total: number }) => string;
     exerciseDone: string;
+    /** Read out for a row of stars, of which there are always three. */
+    stars: (p: { stars: number }) => string;
+    playAgain: string;
+    /** The closing card of a finished chapter. */
+    chapterDone: string;
+    weakSteps: string;
+    restartChapter: string;
+    nextChapter: (p: { title: string }) => string;
+    backToLessons: string;
+    /** Ends a step played again from the closing card, and goes back to it. */
+    replayDone: string;
+    /** A key the exercise did not ask for, named. */
+    wrongKey: (p: { note: string }) => string;
+    /** The right letter, but not the key asked for. */
+    wrongOctave: string;
+    /** How a line played with the click went: how many of its notes were in time. */
+    timedResult: (p: { done: number; total: number }) => string;
+    /** Presses that played nothing, listed after the late and missed notes. */
+    strayKeys: (p: { count: number }) => string;
+    /** The opening note was pressed off the beat it begins on. */
+    comeIn: string;
+    comeInAgain: string;
+    /** A drill asking its slipped rounds a second time. */
+    drillAgain: string;
     listen: string;
     showMe: string;
     skipStep: string;

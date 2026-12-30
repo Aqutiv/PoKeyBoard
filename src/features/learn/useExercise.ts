@@ -1,36 +1,105 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { subscribeFrame } from '@/app/frameClock';
 import { audioEngine } from '@/audio/AudioEngine';
 import {
   initExercise,
   progressOf,
   reduceExercise,
+  targetMidisFor,
+  timedResult,
+  WHOLE_PIANO,
   type ExerciseInput,
   type ExerciseProgress,
   type ExerciseState,
 } from './exerciseMatcher';
 import type { ExerciseSpec } from './exerciseSpec';
+import { starsForFaults, starsForTally, type Stars } from './stars';
 
 /** Long enough to think, short enough not to feel abandoned. */
 const HINT_AFTER_MS = 15_000;
+/**
+ * When the next key lights by itself, as a guide: after `slips` wrong keys, or
+ * `pauseMs` without getting any further. Until the first key is pressed it is
+ * `openingMs` instead, since someone still reading the step is not stuck.
+ */
+export interface GuidePatience {
+  slips: number;
+  pauseMs: number;
+  openingMs: number;
+}
+/** A line to play: finding the key is not the point, so help comes at once. */
+export const LINE_PATIENCE: GuidePatience = {
+  slips: 1,
+  pauseMs: 5_000,
+  openingMs: HINT_AFTER_MS,
+};
+/** A key to find: the light is the answer, so it takes longer to give. */
+export const FIND_PATIENCE: GuidePatience = {
+  slips: 2,
+  pauseMs: 10_000,
+  openingMs: HINT_AFTER_MS,
+};
+
+/** How soon an exercise's guide lights. A switch, so a new kind has to say. */
+export function guidePatienceFor(spec: ExerciseSpec): GuidePatience {
+  switch (spec.kind) {
+    case 'sequence':
+    case 'playAlong':
+    case 'rhythm':
+      return LINE_PATIENCE;
+    case 'distinctKeys':
+    case 'risingLeap':
+    case 'pitchClass':
+    case 'exactKeys':
+    case 'interval':
+    case 'blackKeyGroup':
+    case 'chord':
+      return FIND_PATIENCE;
+  }
+}
 /** Nobody should be trapped on step one of a beginner course. */
 const SKIP_AFTER_MS = 30_000;
 
 const IDLE_PROGRESS: ExerciseProgress = { done: 0, total: 0, satisfied: false };
 
+/**
+ * The moment of the click the player was hearing at `audioTime`. Through
+ * Bluetooth headphones that is well behind the clock, and playing to what they
+ * heard would otherwise read as playing late.
+ */
+function heardAt(audioTime: number): number {
+  return audioTime - audioEngine.getOutputLatencyMs() / 1000;
+}
+
+export interface ExerciseGuideOptions {
+  /** When the guide lights; the kind of exercise decides unless this does. */
+  patience?: GuidePatience;
+  /** A demo is playing: listening is not being stuck, so the guide waits. */
+  listening?: boolean;
+  /** The player asked to be shown: every key due is lit until it is played. */
+  hinted?: boolean;
+}
+
 export interface ExerciseSession {
   state: ExerciseState;
   progress: ExerciseProgress;
+  /** The player is stuck: light the next key until it is played. */
+  guideOn: boolean;
   hintAvailable: boolean;
   skipAvailable: boolean;
+  /** What it earned, once it is done. */
+  stars: Stars | null;
   reset: () => void;
 }
+
+const LIT: ExerciseInput = { kind: 'lit' };
 
 /**
  * Drive one exercise from live keyboard input.
  *
  * Matching lives entirely in the pure reducer; this hook owns only the
  * subscription, the held-note bookkeeping the engine does not do for us, and
- * the two patience timers. Idle time is counted in ticks rather than read off
+ * the patience timers. Idle time is counted in ticks rather than read off
  * a clock, so nothing here is impure at render time.
  */
 export function useExercise(
@@ -38,7 +107,9 @@ export function useExercise(
   /** Converts an audio-clock time to fractional click beats; `null` when no
    *  click is running. Must be referentially stable — see `LessonClick`. */
   beatsAt?: (audioTimeSeconds: number) => number | null,
+  { patience: givenPatience, listening = false, hinted = false }: ExerciseGuideOptions = {},
 ): ExerciseSession {
+  const guide = givenPatience ?? (spec ? guidePatienceFor(spec) : FIND_PATIENCE);
   const [state, setState] = useState<ExerciseState>(initExercise);
   /**
    * How far the player's patience has run since it was last renewed (`epoch`):
@@ -95,7 +166,7 @@ export function useExercise(
         kind: 'pedal',
         down,
         atMs: audioTime * 1000,
-        atBeats: beatsAt?.(audioTime) ?? null,
+        atBeats: beatsAt?.(heardAt(audioTime)) ?? null,
       };
       setState((current) => reduceExercise(spec, current, input));
     });
@@ -106,7 +177,7 @@ export function useExercise(
       // From seconds, not from `atMs`: the grid speaks audio-clock seconds, so
       // routing through the rounded millisecond value would lose precision for
       // nothing.
-      const atBeats = beatsAt?.(event.audioTime) ?? null;
+      const atBeats = beatsAt?.(heardAt(event.audioTime)) ?? null;
       const held = heldRef.current;
       let input: ExerciseInput;
 
@@ -137,6 +208,21 @@ export function useExercise(
 
   const progress = spec ? progressOf(spec, current) : IDLE_PROGRESS;
 
+  // A run with the click goes on whether or not a key is pressed, so while one
+  // is going the clock is read each frame. The reducer hands the same state
+  // back until a note goes by, so nothing renders in between.
+  const running = current.timed !== null && !current.timed.over;
+  useEffect(() => {
+    if (!spec || !beatsAt || !running) return;
+    return subscribeFrame(() => {
+      const input: ExerciseInput = {
+        kind: 'tick',
+        atBeats: beatsAt(heardAt(audioEngine.currentTime)),
+      };
+      setState((current) => reduceExercise(spec, current, input));
+    });
+  }, [spec, beatsAt, running]);
+
   // Only getting further than ever before buys more patience. Resetting on any
   // change meant a timed line — where every slip sends the readout back to
   // nothing — never offered help to the person retrying it hardest.
@@ -161,9 +247,50 @@ export function useExercise(
     };
   }, [spec, satisfied, epoch]);
 
+  // The place the player last ran out of time at. Moving on from it puts the
+  // guide out by itself, so each light lasts for one key and no longer.
+  const [pausedAt, setPausedAt] = useState<{ spec: ExerciseSpec; done: number } | null>(null);
+  const { done } = progress;
+  const pauseMs = current.started ? guide.pauseMs : guide.openingMs;
+  useEffect(() => {
+    if (!spec || satisfied || listening) return;
+    const id = window.setTimeout(() => setPausedAt({ spec, done }), pauseMs);
+    return () => window.clearTimeout(id);
+  }, [spec, satisfied, listening, done, pauseMs]);
+  // For good: coming back to the same count, after "Try again", is a new wait.
+  if (pausedAt !== null && (pausedAt.spec !== spec || pausedAt.done !== done)) setPausedAt(null);
+  const outOfTime = pausedAt !== null && pausedAt.spec === spec && pausedAt.done === done;
+
+  const guideOn =
+    spec !== null && !satisfied && !listening && (current.stuck >= guide.slips || outOfTime);
+
+  // A note shown is not a note found, and costs the step's third star. Except
+  // the one a line opens on, lit because the player was still reading: help
+  // that came before they began says nothing of how they played.
+  const stillReading = !current.started && guide === LINE_PATIENCE;
+  if (
+    spec !== null &&
+    !satisfied &&
+    !current.faulted &&
+    (hinted || (guideOn && !stillReading)) &&
+    // A step that takes any key has none to light.
+    targetMidisFor(spec, current, WHOLE_PIANO).size > 0
+  ) {
+    setState((latest) => reduceExercise(spec, latest, LIT));
+  }
+
+  const tally = timedResult(current);
+  const stars = !satisfied
+    ? null
+    : tally
+      ? starsForTally(tally)
+      : starsForFaults(current.faults, progress.total);
+
   return {
     state: current,
     progress,
+    guideOn,
+    stars,
     hintAvailable: !satisfied && patience.stage >= 1,
     skipAvailable: !satisfied && patience.stage >= 2,
     reset,

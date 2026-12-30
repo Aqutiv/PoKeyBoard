@@ -1,7 +1,13 @@
 import type { LearnChapterId } from './types';
 
 /**
- * Which chapter is open, for as long as the app keeps running.
+ * Where in an open chapter the user is: working through its steps, playing one
+ * of them again from the closing card, or on that card.
+ */
+export type LessonPlace = 'steps' | 'replay' | 'card';
+
+/**
+ * Which chapter is open, and where in it, for as long as the app keeps running.
  *
  * `LearnPage` unmounts whenever the user visits another tab, so its own state
  * cannot survive a trip to Library and back — mid-lesson, that dumped them
@@ -13,6 +19,7 @@ import type { LearnChapterId } from './types';
  * lesson you may not remember choosing.
  */
 let openChapterId: LearnChapterId | null = null;
+let openPlace: LessonPlace | null = null;
 
 export function getOpenChapter(): LearnChapterId | null {
   return openChapterId;
@@ -20,4 +27,14 @@ export function getOpenChapter(): LearnChapterId | null {
 
 export function setOpenChapter(id: LearnChapterId | null): void {
   openChapterId = id;
+  openPlace = null;
+}
+
+/** Null for a chapter only just opened: its progress says where to begin. */
+export function getOpenPlace(): LessonPlace | null {
+  return openPlace;
+}
+
+export function setOpenPlace(place: LessonPlace): void {
+  openPlace = place;
 }
