@@ -1,5 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import { subscribeFrame } from '@/app/frameClock';
+import type { HeardTransport } from '@/features/transport/heardRuns';
 import { transportController } from '@/features/transport/transportController';
 import type { TransportState } from '@/features/transport/transportMachine';
 
@@ -29,33 +30,13 @@ const PLAYHEAD_TICK_MS = 100;
 /** Quantized so the snapshot is stable between ticks (uSES contract). */
 const quantized = (ms: number) => Math.round(ms / PLAYHEAD_TICK_MS) * PLAYHEAD_TICK_MS;
 
-/**
- * The playhead for text readouts and sliders, read on the frame clock and
- * quantized to a tenth of a second, so React renders only when the readout
- * would change. Smooth motion (the score playhead) reads the transport clock
- * in its own rAF loop instead of going through React state.
- */
-export function usePlayheadMs(): number {
-  return usePlayhead(identity);
-}
+/** The transport states whose playhead moves. */
+const moves = (state: TransportState) =>
+  state === 'playing' || state === 'recording' || state === 'countIn';
 
-const identity = (ms: number) => ms;
-
-/**
- * What `select` makes of the playhead (as `usePlayheadMs` reads it), rendering
- * only when that changes: a control that needs only whether the playhead is at
- * the start, or the tempo it falls in, is not rendered ten times a second for
- * a value it does not show. `select` should be stable (useCallback) and return
- * a primitive.
- *
- * `exactMs` is the playhead unrounded, for what turns on the very millisecond,
- * as a tempo does: it changes on every frame, so return only what it tells you.
- */
-export function usePlayhead<T>(select: (playheadMs: number, exactMs: number) => T): T {
-  const state = useTransportState();
-  const moving = state === 'playing' || state === 'recording' || state === 'countIn';
-
-  const subscribePlayhead = useCallback(
+/** Renders when `read` gives something else, looked at on every frame while `moving`. */
+function useMoving<T>(moving: boolean, read: () => T): T {
+  const subscribeMoving = useCallback(
     (onStoreChange: () => void) => {
       const unsubscribe = transportController.subscribeState(onStoreChange);
       const stopFrames = moving ? subscribeFrame(onStoreChange) : null;
@@ -66,9 +47,39 @@ export function usePlayhead<T>(select: (playheadMs: number, exactMs: number) => 
     },
     [moving],
   );
+  return useSyncExternalStore(subscribeMoving, read);
+}
 
-  return useSyncExternalStore(subscribePlayhead, () => {
-    const exactMs = transportController.getPlayheadMs();
-    return select(quantized(exactMs), exactMs);
-  });
+/**
+ * What `select` makes of the music as the player hears it (`HeardTransport`),
+ * rendering only when that changes. For what shows them where they are;
+ * `usePlayhead` is for what a control is about to act on. `select` should
+ * return a primitive.
+ */
+export function useHeard<T>(select: (heard: HeardTransport) => T): T {
+  const moving = useSyncExternalStore(subscribe, () => moves(transportController.getHeard().state));
+  return useMoving(moving, () => select(transportController.getHeard()));
+}
+
+/**
+ * The playhead for text readouts and sliders, as it is heard, read on the
+ * frame clock and quantized to a tenth of a second, so React renders only when
+ * the readout would change. Smooth motion (the score playhead) reads the
+ * transport in its own rAF loop instead of going through React state.
+ */
+export function usePlayheadMs(): number {
+  return useHeard(readoutMs);
+}
+
+const readoutMs = (heard: HeardTransport) => quantized(heard.playheadMs);
+
+/**
+ * What `select` makes of the transport's own playhead, to a tenth of a second,
+ * rendering only when that changes: a control that needs only whether the
+ * playhead is at the start is not rendered ten times a second for a value it
+ * does not show. `select` should return a primitive.
+ */
+export function usePlayhead<T>(select: (playheadMs: number) => T): T {
+  const moving = moves(useTransportState());
+  return useMoving(moving, () => select(quantized(transportController.getPlayheadMs())));
 }

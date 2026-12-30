@@ -78,6 +78,8 @@ let transport: () => void;
 let frames: (() => void) | null;
 let state: TransportState;
 let playhead: number;
+let waiting: boolean;
+let asked: Set<number>;
 let notes: NoteEvent[];
 let enabled: boolean;
 let hidden: boolean;
@@ -98,8 +100,8 @@ function controller(): KeyLightsController {
       settings = listener;
       return () => undefined;
     },
-    transportState: () => state,
-    playheadMs: () => playhead,
+    heard: () => ({ state, playheadMs: playhead, waiting }),
+    asked: () => asked,
     notes: () => notes,
     subscribeTransport: (listener) => {
       transport = listener;
@@ -143,6 +145,8 @@ beforeEach(() => {
   vi.useFakeTimers();
   state = 'idle';
   playhead = 0;
+  waiting = false;
+  asked = new Set();
   notes = [];
   enabled = true;
   hidden = false;
@@ -188,6 +192,26 @@ describe('KeyLightsController', () => {
     expect(frames).toBeNull();
     await vi.advanceTimersByTimeAsync(50);
     expect(link.take()).toEqual(sameBytes(rgbFrames([{ key: 12, colour: { r: 0, g: 0, b: 0 } }])));
+  });
+
+  it('lights none until the first of a run is heard, nor a key a hold asks for', async () => {
+    const link = new FakeLink('usb:1');
+    await connect(link);
+    notes = [note(60, 0, 1000, 1), note(62, 0, 1000, 1)];
+    state = 'playing';
+    waiting = true;
+    transport();
+    frames?.();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(link.take()).toEqual([]);
+
+    waiting = false;
+    asked = new Set([62]);
+    frames?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(link.take()).toEqual(
+      sameBytes(rgbFrames([{ key: 12, colour: handLight('right', 1, true) }])),
+    );
   });
 
   it('lights keys held on screen, but not the keyboard’s own presses', async () => {

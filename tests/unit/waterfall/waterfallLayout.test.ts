@@ -182,6 +182,17 @@ describe('layoutWaterfall', () => {
     expect(layoutWaterfall(notes, at(1000), VIEW).bars.some((bar) => bar.awaited)).toBe(false);
   });
 
+  it('marks them where the hold is, with the view still on its way there', () => {
+    // The music before the hold is still being heard out, 200 ms short of it.
+    const notes = [note(60, 700, 200), note(60, 1000, 300), note(60, 1100, 300)];
+    const scene = layoutWaterfall(notes, at(800), VIEW, { awaited: new Set([60]), holdMs: 1000 });
+    expect(scene.bars.map((bar) => [bar.note.startMs, bar.awaited])).toEqual([
+      [700, false],
+      [1000, true],
+      [1100, false],
+    ]);
+  });
+
   it('falls notes in toward a recording’s start while it counts in', () => {
     const bar = layoutWaterfall([note(64, 0, 500)], at(-1000), VIEW).bars[0];
     expect(bar?.bottom).toBeCloseTo(200);

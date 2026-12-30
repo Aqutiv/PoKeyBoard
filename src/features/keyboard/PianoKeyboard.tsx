@@ -505,10 +505,16 @@ export const PianoKeyboard = memo(function PianoKeyboard({
     };
 
     const onFrame = (now: number) => {
-      const state = transportController.getState();
+      // The keys go down as their notes are heard, not as they are played.
+      const heard = transportController.getHeard();
+      const { state, playheadMs: ms } = heard;
       const take = useTakeStore.getState().take;
-      const ms = transportController.getPlayheadMs();
-      const cues = takeCuesAt(sounding, state, take.notes, ms);
+      const cues = takeCuesAt(
+        sounding,
+        heard,
+        transportController.heardNotes(take.notes),
+        transportController.getTrainingTargets(),
+      );
       show(cues, pedalDownAt(take.pedalEvents, ms));
       if (state === 'scrubbing') return;
 
@@ -536,7 +542,7 @@ export const PianoKeyboard = memo(function PianoKeyboard({
 
     let stopFrames: (() => void) | null = null;
     const sync = () => {
-      const moving = cuesMove(transportController.getState());
+      const moving = cuesMove(transportController.getHeard().state);
       if (moving && !stopFrames) {
         stopFrames = subscribeFrame(onFrame);
       } else if (!moving && stopFrames) {

@@ -12,15 +12,17 @@ import { useTakeStore } from '@/state/useTakeStore';
  * The loop shaded by each frame the score drew, one entry per drawn frame — the
  * whole score, or (standing still) its base layer, which ghosts are drawn over.
  */
-const h = vi.hoisted(() => ({ drawnLoops: [] as unknown[] }));
+const h = vi.hoisted(() => ({ drawnLoops: [] as unknown[], playheads: [] as number[] }));
 
 vi.mock('@/features/notation/scoreRenderer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/notation/scoreRenderer')>()),
-  drawScore: (_ctx: unknown, _view: unknown, input: { loop?: unknown }) => {
+  drawScore: (_ctx: unknown, _view: unknown, input: { loop?: unknown; playheadMs: number }) => {
     h.drawnLoops.push(input.loop ?? null);
+    h.playheads.push(input.playheadMs);
   },
-  drawScoreBase: (_ctx: unknown, _view: unknown, input: { loop?: unknown }) => {
+  drawScoreBase: (_ctx: unknown, _view: unknown, input: { loop?: unknown; playheadMs: number }) => {
     h.drawnLoops.push(input.loop ?? null);
+    h.playheads.push(input.playheadMs);
   },
   drawScoreOverlay: () => {},
 }));
@@ -37,6 +39,7 @@ function frame(): void {
 describe('MusicScore', () => {
   beforeEach(() => {
     h.drawnLoops = [];
+    h.playheads = [];
     frames = [];
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) =>
       frames.push(callback),
@@ -87,6 +90,26 @@ describe('MusicScore', () => {
     act(() => useTakeStore.getState().setPlaybackLoop(null));
     frame();
     expect(h.drawnLoops).toEqual([null, { startMs: 1000, endMs: 2000 }, null]);
+  });
+
+  it('draws its playhead where the sound is, and on until the last of a run is heard', () => {
+    render(
+      <I18nContext.Provider value={{ language: 'en', locale: 'en', m: en }}>
+        <MusicScore />
+      </I18nContext.Provider>,
+    );
+    frame();
+    // The transport has stopped at 1000, with the sound still on its way there.
+    transportController.seek(1000);
+    const heard = { ...transportController.getHeard(), state: 'playing' as const, playheadMs: 700 };
+    const getHeard = vi.spyOn(transportController, 'getHeard').mockImplementation(() => heard);
+    frame();
+    heard.playheadMs = 850;
+    frame();
+    getHeard.mockRestore();
+    frame();
+    frame();
+    expect(h.playheads).toEqual([0, 700, 850, 1000]);
   });
 
   it('lets its scrub go when it goes away mid-fling', () => {

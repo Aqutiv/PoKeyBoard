@@ -146,8 +146,17 @@ const SCHEDULE_AHEAD_S = 0.12;
 const ACCENT_FREQ = 1660;
 const BEAT_FREQ = 1108;
 const CLICK_DECAY_S = 0.045;
+/** The longest an output is taken to keep a click back; see `MetronomeEngine.beatInBarAt`. */
+const LONGEST_OUTPUT_DELAY_S = 2;
 /** How long one click sounds, from its start to the end of its tail. */
 export const CLICK_LENGTH_S = CLICK_DECAY_S + 0.02;
+
+/** A grid the metronome clicked on, and from when until when, on the audio clock. */
+interface ClickedGrid {
+  readonly grid: ClickGrid;
+  readonly from: number;
+  readonly until: number;
+}
 
 /**
  * Scheduled-ahead metronome on the audio-context clock (never a raw
@@ -167,6 +176,12 @@ export class MetronomeEngine {
   /** Clicks handed to the audio clock that have not sounded yet. */
   private queued: Array<{ when: number; osc: OscillatorNode }> = [];
   private running = false;
+  /**
+   * The grids clicked on lately, the last of them the one in force while it
+   * runs: a click is heard, and its beat dot due, up to an output's delay after
+   * it was made, when the grid it came from may have been swapped or stopped.
+   */
+  private clicked: ClickedGrid[] = [];
 
   attach(context: AudioContext, destination: AudioNode = context.destination): void {
     if (this.context === context) return;
@@ -200,6 +215,7 @@ export class MetronomeEngine {
     this.stop();
     this.grid = grid;
     this.running = true;
+    this.takeUp(grid);
     this.scheduledUntil = Number.NEGATIVE_INFINITY;
     this.seekToNow();
     this.scheduleWindow();
@@ -215,7 +231,9 @@ export class MetronomeEngine {
    */
   setGrid(grid: ClickGrid): void {
     this.grid = grid;
-    if (this.running) this.seekToNow();
+    if (!this.running) return;
+    this.takeUp(grid);
+    this.seekToNow();
   }
 
   /**
@@ -251,22 +269,52 @@ export class MetronomeEngine {
       this.timer = null;
     }
     this.running = false;
+    this.layDown();
   }
 
-  /** Beat within the bar at an audio time, for the beat dots; -1 when silent. */
+  /**
+   * Beat within the bar at an audio time, for the beat dots; -1 when silent.
+   * The dots ask for what is heard, which an output can keep back a while, so
+   * the answer comes from the grid that was clicking then.
+   */
   beatInBarAt(audioTime: number): number {
-    const grid = this.grid;
-    if (!this.running || !grid) return -1;
+    const grid = this.clickingAt(audioTime)?.grid;
+    if (!grid) return -1;
     const index = grid.indexAt(audioTime);
     if (index < 0) return -1;
     return grid.beatInBar(Math.floor(index));
   }
 
-  /** The audio time of the first click after `audioTime`; null when silent. */
+  /**
+   * The audio time of the first click after `audioTime`, or of the grid it is
+   * on being swapped or stopped, if that comes first; or, between grids, of
+   * the next being taken up; null when silent.
+   */
   nextBeatAfter(audioTime: number): number | null {
-    const grid = this.grid;
-    if (!this.running || !grid) return null;
-    return grid.audioTimeAt(Math.max(0, Math.floor(grid.indexAt(audioTime)) + 1));
+    const clicking = this.clickingAt(audioTime);
+    if (!clicking) return this.clicked.find(({ from }) => from > audioTime)?.from ?? null;
+    const { grid, until } = clicking;
+    return Math.min(until, grid.audioTimeAt(Math.max(0, Math.floor(grid.indexAt(audioTime)) + 1)));
+  }
+
+  private clickingAt(audioTime: number): ClickedGrid | undefined {
+    return this.clicked.find(({ from, until }) => from <= audioTime && audioTime < until);
+  }
+
+  /** `grid` clicks from now on, in place of the one before it. */
+  private takeUp(grid: ClickGrid): void {
+    const now = this.context?.currentTime ?? 0;
+    this.layDown();
+    this.clicked = this.clicked.filter(({ until }) => until > now - LONGEST_OUTPUT_DELAY_S);
+    this.clicked.push({ grid, from: now, until: Number.POSITIVE_INFINITY });
+  }
+
+  /** The grid in force clicks no more. */
+  private layDown(): void {
+    const now = this.context?.currentTime ?? 0;
+    this.clicked = this.clicked
+      .map((entry) => ({ ...entry, until: Math.min(entry.until, now) }))
+      .filter(({ from, until }) => from < until);
   }
 
   /** Top up from an external audio-render clock while page timers are throttled. */

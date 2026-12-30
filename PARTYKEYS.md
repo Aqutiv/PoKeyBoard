@@ -62,6 +62,8 @@ Every message is SysEx with the header `F0 05 30 7F 7F 20 00` (`partyKeysProtoco
 - Only changed keys are sent, at most 25 updates a second, with frames at least 8 ms apart.
 - A failed send starts the session over, after a one-second pause.
 - Nothing ticks while nothing moves.
+- The take's notes light as they are heard, not as they are played: the delay the audio output
+  reports is allowed for (ARCHITECTURE.md, What is heard). The keys a hold asks for light at once.
 
 **Links:**
 
